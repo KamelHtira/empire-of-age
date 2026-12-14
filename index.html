@@ -6562,7 +6562,7 @@ function issue(command) {
   if (plain.type === 'order') marker.material.color.set(plain.march ? 0xff3b30 : 0xffff00);
   if (!guest) return execute(me, plain);
   if (!net?.host?.open) return showMessage('Not connected to the host');
-  net.host.send({ t: 'cmd', command: plain });
+  deliver(net.host, { t: 'cmd', command: plain });
   if (plain.type === 'order' && plain.x != null) {
     marker.position.set(plain.x, heightAt(plain.x, plain.z) + 0.06, plain.z);
     marker.visible = true;
@@ -7676,7 +7676,7 @@ field('connect').addEventListener('click', () => joinOnline(field('joinName').va
 // ---------- Online ----------
 // The host's browser runs the only real game. It sends everyone the state of the world,
 // and friends send back the same commands a local player gives.
-const NET_VERSION = 24;                          // both sides must run the same copy of the game
+const NET_VERSION = 25;                          // both sides must run the same copy of the game
 const GAME_ID = 'empire-of-age-';
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';      // nothing that looks like something else
 const SEND_EVERY = 1 / 15;
@@ -7687,8 +7687,11 @@ const RETRY_EVERY = 12000, MAX_TRIES = 15;              // a friend's attempts t
 let net = null;                                 // { peer, conns, host, code }
 let sentAt = 0, lastHeard = 0, checkedAt = 0;
 let hostCopy = {};                              // a friend's copy of the host's lists
+// Everything goes over as one string of text: PeerJS's own packing runs out of stack on long lists
+const wire = message => JSON.stringify(message);
+const unwire = data => typeof data === 'string' ? JSON.parse(data) : data;
 // Sends only over a link that is actually open
-const deliver = (conn, message) => { if (conn?.open) conn.send(message); };
+const deliver = (conn, message) => { if (conn?.open) conn.send(wire(message)); };
 
 const netStatus = (id, text) => { field(id).textContent = text; };
 
@@ -7724,7 +7727,7 @@ function hostOnline(tries = 0) {
     if (net === mine && !mine.peer.destroyed && mine.peer.disconnected) mine.peer.reconnect();
   }, 2000));
   mine.peer.on('connection', conn => {
-    conn.on('data', data => fromGuest(conn, data));
+    conn.on('data', data => fromGuest(conn, unwire(data)));
     conn.on('close', () => guestLeft(conn));
   });
 }
@@ -7839,8 +7842,8 @@ function connectTo(mine) {
   peer.on('open', () => {
     if (net !== mine || mine.peer !== peer) return;
     const conn = mine.host = peer.connect(GAME_ID + mine.code, { reliable: true });
-    conn.on('open', () => conn.send({ t: 'hello', v: NET_VERSION, name: mine.name, token: mine.token }));
-    conn.on('data', data => { if (net === mine && mine.host === conn) fromHost(data, text => failJoin(mine, text)); });
+    conn.on('open', () => deliver(conn, { t: 'hello', v: NET_VERSION, name: mine.name, token: mine.token }));
+    conn.on('data', data => { if (net === mine && mine.host === conn) fromHost(unwire(data), text => failJoin(mine, text)); });
     conn.on('close', () => {
       if (net !== mine || mine.host !== conn) return;
       if (!started) return failJoin(mine, 'The host closed the game');
@@ -8047,7 +8050,7 @@ function sendState() {
     return;
   }
   const state = snapshot();
-  for (const { conn, link } of ready) conn.send({ t: 'state', n: ++link.n, d: pack(state, link.sent) });
+  for (const { conn, link } of ready) deliver(conn, { t: 'state', n: ++link.n, d: pack(state, link.sent) });
 }
 
 // A friend swaps the map made when the page opened for the host's
