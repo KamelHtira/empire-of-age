@@ -941,8 +941,8 @@ const COTTON_SPOTS = [[-2, -3.5], [0, -3.5], [2, -3.5], [-2, 3.5], [0, 3.5], [2,
   [-3.5, -1], [-3.5, 1], [3.5, -1], [3.5, 1]];
 const COTTON_RATE = 0.5;        // gold per second for each worker
 const MILL_RATE = 0.8;          // food per second for each worker
-const MILL_SPOTS = [[-2, -3.1], [0, -3.1], [2, -3.1], [-2, 3.1], [0, 3.1], [2, 3.1],
-  [-3.1, -1], [-3.1, 1], [3.1, -1], [3.1, 1]];
+const MILL_SPOTS = [[-3.8, -3.6], [-2.4, -3.6], [2.4, -3.6], [3.8, -3.6], [-3.8, 3.6], [-2.4, 3.6], [2.4, 3.6], [3.8, 3.6],
+  [0, -4.2], [0, 4.2]];
 // Buildings that villagers work at: where they stand, what is solid in the middle, what they make
 const WORKPLACES = {
   cottonFarm: { spots: COTTON_SPOTS, core: FARMHOUSE_HALF, kind: 'gold', sparkle: 0xf2c230,
@@ -987,7 +987,7 @@ const BUILDING_GAP = 0;        // buildings may stand edge to edge
 const BUILDINGS = {
   townCenter: { size: TC_SIZE, buildTime: 30 },
   house: { size: 3, buildTime: 8 },   // seconds for one villager
-  mill: { size: 8, buildTime: 16 },
+  mill: { size: 10, buildTime: 16 },
   dock: { size: 4, buildTime: 12 },
   wall: { size: 2, buildTime: 3 },
   gate: { size: 2, buildTime: 4 },
@@ -1353,7 +1353,22 @@ function unpackCottage() {
     const run = packed.charCodeAt(i);
     grid.fill(packed.charCodeAt(i + 1), at, at += run);
   }
-  return { ...COTTAGE, grid };
+  // the roof is wood, and only its outline (eaves and gable edges) is in the owner's colour
+  const roof = COTTAGE.roof, mine = roof.at(-2);
+  let low = nz, west = nx, east = 0, near = ny, far = 0;
+  grid.forEach((id, i) => {
+    if (!roof.includes(id)) return;
+    const x = i % nx, y = Math.floor(i / nx) % ny;
+    low = Math.min(low, Math.floor(i / (nx * ny)));
+    west = Math.min(west, x); east = Math.max(east, x); near = Math.min(near, y); far = Math.max(far, y);
+  });
+  grid.forEach((id, i) => {
+    if (!roof.includes(id)) return;
+    const x = i % nx, y = Math.floor(i / nx) % ny, row = Math.floor(i / (nx * ny)) - low;
+    const edge = row < 2 || x < west + 2 || x > east - 2 || y < near + 2 || y > far - 2;
+    grid[i] = edge ? mine : id === mine ? roof[0] : id;
+  });
+  return { ...COTTAGE, grid, team: [mine] };
 }
 function buildVoxels(model, voxel, courses = COURSES) {
   const [nx, ny, nz] = model.size, { grid } = model;
@@ -1498,9 +1513,14 @@ function voxelMaterial(built, team) {
   const paint = sheet.getContext('2d'), image = paint.createImageData(width, height);
   const split = c => [c >> 16, (c >> 8) & 255, c & 255];
   const light = c => split(c).reduce((sum, part) => sum + part, 0);
-  const colours = model.colours.map((c, i) => model.roof.includes(i + 1)
-    ? split(team).map(part => part * light(c) / light(model.colours[model.roof[0] - 1]))
-    : split(c));
+  // Roofs are wood. Only the colours listed in `team` (by default the last of the roof's colours,
+  // which fall on the eaves, the ridge and a line or two between) take the owner's colour.
+  const stripes = model.team ?? [model.roof.at(-1)];
+  const colours = model.colours.map((c, i) => {
+    if (!model.roof.includes(i + 1)) return split(c);
+    const ratio = light(c) / light(model.colours[model.roof[0] - 1]);
+    return stripes.includes(i + 1) ? split(team).map(part => part * Math.max(ratio, 0.85)) : split(0x8a5e34).map(part => part * ratio);
+  });
   for (const { x, y, w, h, texels } of quads) {
     for (let j = -1; j <= h; j++) {
       for (let i = -1; i <= w; i++) {
@@ -1588,7 +1608,7 @@ function chunkyModel() {
   const size = [15, 13, 19], [nx, ny, nz] = size;
   const grid = new Uint8Array(nx * ny * nz);
   //               1 2 roof      3 4 plaster    5 timber  6 7 stone       8 door    9 window
-  const colours = [0x2a6bd4, 0x2258b0, 0xe8d9b0, 0xddcb9c, 0x6b4528, 0x8f8b80, 0x77736a, 0x4a2e1a, 0xffd56a];
+  const colours = [0x2a6bd4, 0x2258b0, 0xe8d9b0, 0xddcb9c, 0x6b4528, 0x8f8b80, 0x77736a, 0x4a2e1a, 0xffd56a, 0x2154ae];
   // a box of blocks, from and up to; two colours are mixed block by block
   const fill = (x0, x1, y0, y1, z0, z1, colour, other = colour) => {
     for (let z = z0; z <= z1; z++) {
@@ -1605,7 +1625,12 @@ function chunkyModel() {
   for (let i = 0; i <= 6; i++) {                                         // roof, a step at a time, gable to the front
     const z = 9 + i;
     fill(Math.max(i, 1), Math.min(14 - i, 13), 1, 11, z, z, 3, 4);      // the gable wall under it
-    for (const [x0, x1] of [[i, Math.min(i + 1, 7)], [Math.max(13 - i, 7), 14 - i]]) fill(x0, x1, 0, 12, z, z, i % 2 ? 2 : 1);
+    for (const [x0, x1] of [[i, Math.min(i + 1, 7)], [Math.max(13 - i, 7), 14 - i]]) {
+      fill(x0, x1, 0, 12, z, z, 1, 10);
+      fill(x0, x1, 0, 0, z, z, 2);                                       // only the outline is in the owner's colour
+      fill(x0, x1, 12, 12, z, z, 2);
+      if (i === 0) fill(x0, x1, 0, 12, z, z, 2);
+    }
   }
   fill(6, 8, 1, 1, 10, 11, 9);                                           // little window in the gable
   fill(10, 11, 7, 8, 9, 17, 6, 7);                                       // chimney
@@ -1616,7 +1641,7 @@ function chunkyModel() {
   fill(9, 11, 1, 1, 4, 6, 9);                                            // front window
   fill(9, 11, 0, 0, 3, 3, 5);                                            // its sill
   for (const x of [1, 13]) fill(x, x, 5, 7, 4, 6, 9);                    // a window in each side
-  return { size, grid, colours, roof: [1, 2], glow: [9], shade: 0.78, middle: [7.5, 6.5] };
+  return { size, grid, colours, roof: [1, 10, 2], team: [2], glow: [9], shade: 0.78, middle: [7.5, 6.5] };
 }
 let chunky = null;
 const createChunky = (x, z, owner) => voxelHouse(chunky ??= buildVoxels(chunkyModel(), 0.2), owner);
@@ -1789,8 +1814,8 @@ function createMill(stone) {
 
 // Where every cotton plant grows: rows north and south of the farmhouse, and more at its sides
 const COTTON_PLANTS = [
-  ...[-4.4, -2.7, 2.7, 4.4].flatMap(z => Array.from({ length: 10 }, (_, i) => [-4.4 + i * 0.978, z])),
-  ...[-4.4, -2.7, 2.7, 4.4].flatMap(x => [-1.1, 0, 1.1].map(z => [x, z])),
+  ...[-4.4, -3.55, -2.7, 2.7, 3.55, 4.4].flatMap(z => Array.from({ length: 12 }, (_, i) => [-4.4 + i * 0.8, z])),
+  ...[-4.4, -3.55, -2.7, 2.7, 3.55, 4.4].flatMap(x => [-1.1, 0, 1.1].map(z => [x, z])),
 ];
 
 // A small farmhouse in the middle of its cotton fields
@@ -2613,7 +2638,7 @@ function voxelKit(nx, ny, nz) {
         const end = ridge === 'x' ? x === x0 || x === x1 : y === y0;
         for (let z = Math.min(from, top - 1); z <= top; z++) put(x, y, z, end ? 4 : tile(e, along));
         if (luck(along >> 1, e, 9) < 10 && e < span) put(x, y, top + 1, 3);
-        if (e >= span) put(x, y, top + 1, (along % 4) < 2 ? 4 : 2);                       // ridge caps
+        if (e >= span) put(x, y, top + 1, 2);                       // ridge caps
       }
     }
   };
@@ -2665,7 +2690,7 @@ function voxelKit(nx, ny, nz) {
   };
   const done = () => ({ size: [nx, ny, nz], grid, colours: KIT_COLOURS, roof: [1, 2, 3, 4], glow: [14, 21, 25, 26],
     shade: 0.66, relief: true, middle: [nx / 2, ny / 2] });
-  return { put, fill, luck, stone, plaster, walls, roof, spire, door, pane, sidePane, chimney, done };
+  return { put, fill, luck, stone, plaster, walls, roof, spire, door, pane, sidePane, chimney, done, grid };
 }
 
 // A model is worked out once, the first time it is asked for
@@ -2819,7 +2844,7 @@ function barracksModel() {
   for (const x of [13, 40]) {
     k.fill(x, x, 6, 6, 0, 24, 7);
     k.put(x, 6, 25, 17);
-    k.fill(x + 1, x + 6, 6, 6, 14, 23, (i, j, z) => z === 14 && (i + z) % 2 ? 0 : i === x + 6 || z === 19 ? 20 : 1);
+    k.fill(x + 1, x + 6, 6, 6, 14, 23, (i, j, z) => z === 14 && (i + z) % 2 ? 0 : i === x + 6 || z === 19 ? 20 : 4);
   }
   k.fill(46, 46, 10, 10, 0, 7, 7);
   k.fill(44, 48, 9, 11, 8, 12, 19);
@@ -2906,11 +2931,11 @@ function townHallExtras(group, owner) {
 
 // Four plots of wheat round a windmill, with bare paths between them
 function wheatModel() {
-  const k = voxelKit(64, 64, 6);
-  for (const px of [2, 46]) {
-    for (const py of [2, 46]) {
-      for (let x = px; x < px + 16; x++) {
-        for (let y = py; y < py + 16; y++) {
+  const k = voxelKit(80, 80, 6);
+  for (const px of [2, 54]) {
+    for (const py of [2, 54]) {
+      for (let x = px; x < px + 24; x++) {
+        for (let y = py; y < py + 24; y++) {
           if ((y - py) % 4 === 3 || k.luck(x, y, 7) < 30) continue;       // furrows and gaps
           const tall = 2 + (k.luck(x, y, 3) % 3);
           k.fill(x, x, y, y, 0, tall - 1, 19);
@@ -3013,7 +3038,7 @@ function marketModel() {
       const z = 12 + Math.round((y - y0 + 1) * 5 / (y1 - y0 + 2));
       for (let x = x0 - 1; x <= x1 + 1; x++) {
         const team = Math.floor((x - x0 + 1) / 3) % 2 === 0;
-        k.put(x, y, z, team ? (y % 3 ? 1 : 2) : y % 3 ? 5 : 20);
+        k.put(x, y, z, team ? 4 : y % 3 ? 5 : 20);
         if (y === y0 - 1 && x % 3) k.put(x, y, z - 1, team ? 4 : 6);              // the hanging edge
       }
     }
@@ -3145,6 +3170,10 @@ function fortressModel() {
   battlements(23, 60, 29, 62, 37);
   k.fill(26, 57, 32, 59, 38, 38, 23);
   k.roof('x', 31, 52, 36, 56, 39, 0.75, [32, 51, 39, 53]);                       // hidden inside the great keep later
+  for (let x = 31; x <= 52; x++) for (let y = 36; y <= 56; y++) for (let z = 39; z <= 60; z++) {   // no blue here: only the flag is
+    const i = x + 84 * (y + 84 * z);
+    if (k.grid[i] === 4) k.grid[i] = 2;
+  }
   k.door(38, 45, 30, 13);
   for (const x of [28, 52]) {
     k.pane(x, x + 3, 30, 8, 14, false);
@@ -3153,11 +3182,11 @@ function fortressModel() {
   k.pane(40, 43, 30, 23, 30, false);
   for (const [x, out] of [[24, -1], [59, 1]]) k.sidePane(x, out, 44, 48, 23, 29);
   const banner = (x, y, z0, z1) => k.fill(x, x + 4, y, y, z0, z1, (i, j, z) =>
-    z === z0 && (i - x) % 2 ? 0 : z === z1 || (i === x + 2 && z === z1 - 4) ? 17 : 1);
+    z === z0 && (i - x) % 2 ? 0 : z === z1 || (i === x + 2 && z === z1 - 4) ? 17 : 20);
   for (const x of [20, 59]) banner(x, 4, 5, 16);
   for (const x of [34, 45]) banner(x, 29, 17, 29);
   k.fill(41, 42, 48, 49, 39, 57, 7);                                                // flag
-  k.fill(43, 52, 48, 48, 50, 56, (x, y, z) => z === 53 ? 17 : 1);
+  k.fill(43, 52, 48, 48, 50, 56, (x, y, z) => z === 53 ? 17 : 4);
   return k.done();
 }
 
