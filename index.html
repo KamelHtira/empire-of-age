@@ -105,6 +105,27 @@
   #gallery .card[hidden], #gallery[hidden] { display: none; }
   #gallery .card h3 { margin: 0 0 2px; }
   #gallery .card p { margin: 0 0 8px; font-size: 13px; }
+  body.lab :is(#resources, #menu, #hud, #tabs, #minimap, #bell) { display: none !important; }
+  #lab {
+    position: fixed; top: 10px; right: 10px; width: 336px; max-height: calc(100vh - 20px); overflow: auto; padding: 10px 12px;
+    background: rgba(40, 22, 8, .94); color: #fff4df; border: 3px solid #a8743f; border-radius: 10px;
+    font: 600 12px system-ui, sans-serif;
+  }
+  #lab[hidden] { display: none; }
+  #lab h3 { margin: 0 0 6px; font-size: 15px; }
+  #lab .sides label { display: block; margin: 4px 0; }
+  #lab .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+  #lab .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #lab .sides h4 { margin: 0 0 4px; font-size: 13px; }
+  #lab .sides button { display: flex; justify-content: space-between; width: 100%; margin-bottom: 3px; }
+  #lab button, #lab select, #lab input {
+    font: 600 11px system-ui, sans-serif; color: #2b1605; cursor: pointer; border: 2px solid #4a2d12; border-radius: 6px;
+    background: linear-gradient(#e0b97e, #bd9055); padding: 3px 7px;
+  }
+  #lab button.go { background: linear-gradient(#e86a4a, #b8402a); color: #fff; }
+  #lab .blue h4 { color: #7fb0ff; } #lab .red h4 { color: #ff8a80; }
+  #lab .readout { white-space: pre-line; line-height: 1.5; background: rgba(0, 0, 0, .35); padding: 6px 8px; border-radius: 6px; }
+  #lab .note { font-weight: 400; opacity: .8; margin: 4px 0 0; }
   #banner {
     position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); padding: 18px 40px; text-align: center;
     background: rgba(40, 22, 8, .94); color: #fff4df; border: 4px solid #a8743f; border-radius: 12px;
@@ -177,6 +198,7 @@
   Placing more while building adds it to the queue<br>
   Villagers: click the town center, then V (houses raise the limit)<br>
   Army: click a barracks, stable or siege workshop, then the key shown<br>
+  Soldiers march in a line at the slowest one's pace &middot; E: stance (aggressive, defensive, hold ground) &middot; ': sound on or off<br>
   Click a market to sell, or a blacksmith to upgrade<br>
   Right click a war boat or watchtower to get in (10 max)<br>
   Loaded boat: right click land to unload &middot; Enter: alarm bell<br>
@@ -218,6 +240,7 @@
   <div id="galleryLabels"></div>
   <div class="card" hidden><h3></h3><p></p><button id="useDesign"></button></div>
 </div>
+<div id="lab" hidden></div>
 <div id="lobby">
   <div data-screen="menu">
     <h1>Empire of Age</h1>
@@ -225,6 +248,7 @@
     <button id="join">Join game</button>
     <button id="alone">Play alone</button>
     <button id="openGallery">Gallery</button>
+    <button id="openLab">Combat test</button>
   </div>
   <div data-screen="join" hidden>
     <h2>Join game</h2>
@@ -315,8 +339,10 @@ const RIVER_HALF = 4;
 const FORDS = [];               // no natural crossings: build a bridge
 const FORD_HALF = 3;
 const VILLAGER_COUNT = 5;
-const UNIT_SPEED = 5;      // units per second
-const UNIT_RADIUS = 0.45;
+const UNIT_SPEED = 5;      // units per second, for villagers
+const MARCH_SPEED = 3.5;   // soldiers walk slower than villagers, so a battle can be watched
+const UNIT_RADIUS = 0.45;      // paths keep this much clear of walls and water
+const BODY_RADIUS = 0.33;      // how much room a person takes up among other people: about as deep as the body
 const TC_SIZE = 9;             // town center footprint
 const GATE_MAX = 3;            // widest gate, in wall blocks
 const FOOT = ['villager', 'soldier', 'archer', 'musketeer', 'discoverer'];
@@ -364,8 +390,8 @@ const CAPACITY = { warboat: 10, mine: 10, tower: 10, fortress: 20, townCenter: I
 const ACTIONS = { market: ['sellWood', 'sellFood'] };
 const SALE_GOLD = 40;           // gold for selling 100 wood or food
 const UPGRADE = 1.25;           // each blacksmith upgrade adds a quarter
-const TOWER = { range: 11, damage: 8, reload: 1.2 };
-const FORTRESS = { range: 14, damage: 14, reload: 1.2 };
+const TOWER = { range: 11, damage: 12, reload: 1.2 };
+const FORTRESS = { range: 14, damage: 21, reload: 1.2 };
 const HEAL_RANGE = 8;
 const HEAL_RATE = 4;            // health per second
 const BRIDGE_WIDTH = 4;         // two rows of river blocks
@@ -897,6 +923,92 @@ function bake(unit) {
     ...(mount ? [mount.body, mount.rider, ...mount.arms, ...mount.hips, ...mount.knees, mount.neck, mount.tail] : []),
     ...(unit.wheels ?? []), unit.log, unit.net];
   for (const parent of parents) if (parent) bakeOne(parent, loose);
+  makeLod(unit);
+}
+
+// ---------- Crowds ----------
+// A soldier is about seven draw calls (body, two legs, two arms, gear, team circle). In a big battle that is
+// what slows the game down, so when many are on screen each is drawn as one frozen mesh instead, with a bob
+// for walking and a lunge for a blow. Small fights keep every swinging arm.
+function mergeGeometries(list) {
+  const merged = new THREE.BufferGeometry();
+  const count = list.reduce((sum, g) => sum + g.attributes.position.count, 0);
+  for (const name of ['position', 'normal', 'color']) {
+    const size = list[0].attributes[name].itemSize, array = new Float32Array(count * size);
+    let at = 0;
+    for (const g of list) {
+      const attribute = g.attributes[name];
+      for (let i = 0; i < attribute.count; i++) for (let k = 0; k < size; k++) array[at++] = [attribute.getX, attribute.getY, attribute.getZ, attribute.getW][k].call(attribute, i);
+    }
+    merged.setAttribute(name, new THREE.BufferAttribute(array, size));
+  }
+  const index = [];
+  let offset = 0;
+  for (const g of list) {
+    const n = g.attributes.position.count;
+    if (g.index) for (let i = 0; i < g.index.count; i++) index.push(g.index.getX(i) + offset);
+    else for (let i = 0; i < n; i++) index.push(i + offset);
+    offset += n;
+  }
+  merged.setIndex(index);
+  return merged;
+}
+
+function makeLod(unit) {
+  if (unit.lod) {
+    unit.group.remove(unit.lod);
+    unit.lod.geometry.dispose();
+    for (const part of unit.lodParts ?? []) part.visible = true;
+  }
+  Object.assign(unit, { lod: null, lodParts: [], lodOn: false });
+  if (!(unit.rig || unit.mount) || !unit.damage || unit.type === 'villager') return;
+  const { group } = unit;
+  group.updateMatrixWorld(true);
+  const inverse = new THREE.Matrix4().copy(group.matrixWorld).invert(), geometries = [], parts = [];
+  let material = null;
+  group.traverse(o => {
+    const g = o.geometry;
+    if (!o.isMesh || !o.material.vertexColors || !g.attributes.color || !g.attributes.normal || o === unit.lod) return;
+    for (let p = o; p; p = p.parent) {
+      if (!p.visible) return;
+      if (p === group) break;
+    }
+    geometries.push(g.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, o.matrixWorld)));
+    parts.push(o);
+    material ??= o.material;
+  });
+  if (geometries.length < 3) return;
+  unit.lod = new THREE.Mesh(mergeGeometries(geometries), material);
+  unit.lod.visible = false;
+  unit.lod.userData.unit = unit;
+  unit.lodParts = parts;
+  group.add(unit.lod);
+  for (const g of geometries) g.dispose();
+}
+
+function showLod(unit, on) {
+  if (!unit.lod || unit.lodOn === on) return;
+  unit.lodOn = on;
+  unit.lod.visible = on;
+  unit.lod.position.set(0, 0, 0);
+  for (const part of unit.lodParts) part.visible = !on;
+}
+
+let crowdWait = 0, crowded = false;
+function updateCrowd(dt) {
+  if ((crowdWait -= dt) > 0) return;
+  crowdWait = 0.4;
+  // zoomed far out the tufts, flowers and pebbles are a speck each: leave them out
+  for (const item of scenery) item.mesh.visible = shownDistance < (item.salt === 1 ? 55 : 75);
+  let near = 0;
+  for (const u of units) {
+    if (!u.lod || !u.group.visible) continue;
+    if (Math.hypot(u.group.position.x - cameraFocus.x, u.group.position.z - cameraFocus.z) < 45) near++;
+  }
+  crowded = near > (crowded ? 48 : 60);
+  for (const u of units) {
+    if (u.lod) showLod(u, !(lab && !lab.saveSpeed) && (crowded || Math.hypot(u.group.position.x - cameraFocus.x, u.group.position.z - cameraFocus.z) > 55));
+  }
 }
 
 // Hand a unit to a player: their colour on its clothes and under its feet
@@ -905,7 +1017,7 @@ function own(unit, player) {
   unit.id = nextId++;
   voxelUnit(unit);
   tint(unit.group, player.color, UNIFORMS);
-  const disc = new THREE.Mesh(new THREE.CircleGeometry(unit.radius + 0.12, 20),
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(Math.max(unit.radius, 0.45) + 0.12, 20),
     new THREE.MeshBasicMaterial({ color: player.color }));
   disc.rotation.x = -Math.PI / 2;
   disc.position.y = unit.water ? 0.06 : 0.02;
@@ -954,30 +1066,46 @@ const WORKPLACES = {
 const CARRY = 10;               // how much a villager carries per trip
 const GATHER_RATE = 2;          // resources per second
 const STATS = {
-  villager: { hp: 40, damage: 4, speed: UNIT_SPEED, radius: UNIT_RADIUS },
-  soldier: { hp: 80, damage: 10, speed: UNIT_SPEED, radius: UNIT_RADIUS },
+  villager: { hp: 40, damage: 8, speed: UNIT_SPEED, radius: BODY_RADIUS },
+  soldier: { hp: 120, damage: 20, speed: MARCH_SPEED, radius: BODY_RADIUS },
   // The hero: one to a town, tough, quick and far-sighted
-  discoverer: { hp: 220, damage: 14, speed: 6, radius: 0.55 },
-  archer: { hp: 50, damage: 6, speed: UNIT_SPEED, radius: UNIT_RADIUS, range: 8 },
+  discoverer: { hp: 330, damage: 28, speed: 6, radius: 0.55 },
+  archer: { hp: 75, damage: 18, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10 },
   boat: { hp: 60, damage: 0, speed: 6, radius: 0.8 },                  // only fishes
-  warboat: { hp: 120, damage: 10, speed: 6, radius: 1, range: 9 },      // fights and carries
-  horseman: { hp: 110, damage: 12, speed: 9, radius: 0.7 },
-  horseArcher: { hp: 70, damage: 6, speed: 8.5, radius: 0.7, range: 7 },
-  knight: { hp: 220, damage: 20, speed: 8, radius: 0.7 },                              // shipment only
-  musketeer: { hp: 70, damage: 18, speed: UNIT_SPEED, radius: UNIT_RADIUS, range: 10, reload: 2 },
+  warboat: { hp: 180, damage: 20, speed: 6, radius: 1, range: 9 },      // fights and carries
+  horseman: { hp: 165, damage: 24, speed: 6.5, radius: 0.7 },
+  horseArcher: { hp: 105, damage: 12, speed: 6.2, radius: 0.7, range: 7 },
+  knight: { hp: 330, damage: 40, speed: 6, radius: 0.7 },                              // shipment only
+  musketeer: { hp: 105, damage: 27, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10, reload: 2 },
   // Slow and fragile, but hits hard from far away and hurts everything near the hit
-  cannon: { hp: 60, damage: 40, speed: 2.5, radius: 0.9, range: 14, reload: 4, splash: 2.5 },
+  cannon: { hp: 60, damage: 60, speed: 2.5, radius: 0.9, range: 14, reload: 4, splash: 2.5 },
   // A thin, very long barrel: outranges the cannon and wrecks other guns
-  culverin: { hp: 50, damage: 30, speed: 2.5, radius: 0.9, range: 21, reload: 5, vsCannon: 3 },
+  culverin: { hp: 50, damage: 45, speed: 2.5, radius: 0.9, range: 21, reload: 5, vsCannon: 3 },
   // Only good against buildings
   ram: { hp: 240, damage: 0, siege: 60, speed: 2.5, radius: 1, reload: 2 },
-  bear: { hp: 120, damage: 12, speed: 4, radius: 0.8 },   // slower than people, so they can flee
+  bear: { hp: 120, damage: 24, speed: 3, radius: 0.8 },   // slower than people, so they can flee
 };
-const ATTACK_COOLDOWN = 1;      // seconds between hits
+// Armor takes points off every hit, by the kind of attack: swords and hooves are 'melee', arrows and shot are 'pierce'.
+// Cannon balls and rams ('siege') ignore it. A hit always does at least 1.
+const ARMOR = {
+  villager: { melee: 0, pierce: 0 }, soldier: { melee: 4, pierce: 2 }, archer: { melee: 0, pierce: 0 },
+  horseman: { melee: 2, pierce: 4 }, horseArcher: { melee: 0, pierce: 2 }, knight: { melee: 6, pierce: 6 },
+  musketeer: { melee: 0, pierce: 2 }, discoverer: { melee: 4, pierce: 4 }, bear: { melee: 2, pierce: 0 },
+  warboat: { melee: 4, pierce: 6 }, cannon: { melee: 0, pierce: 0 }, culverin: { melee: 0, pierce: 0 },
+  ram: { melee: 0, pierce: 16 }, boat: { melee: 0, pierce: 0 },
+};
+const ATTACK_KIND = { archer: 'pierce', horseArcher: 'pierce', musketeer: 'pierce', warboat: 'pierce', tower: 'pierce', fortress: 'pierce',
+  cannon: 'siege', culverin: 'siege', ram: 'siege' };
+const attackKind = type => ATTACK_KIND[type] ?? 'melee';
+const armorOf = (type, kind) => kind === 'siege' ? 0 : ARMOR[type]?.[kind] ?? 0;
+const ATTACK_COOLDOWN = 2;      // seconds between hits
 // Who has the edge on whom: these hits are half as strong again
 const COUNTERS = { soldier: ['horseman', 'horseArcher', 'knight'], horseman: ['archer'], archer: ['soldier'], knight: ['archer', 'musketeer'] };
 const COUNTER_BONUS = 1.5;
 const STRONG_AGAINST = { soldier: 'cavalry (+50%)', horseman: 'archers (+50%)', knight: 'archers and musketeers (+50%)', archer: 'soldiers (+50%)' };
+// Stances: aggressive chases anything it sees; defensive chases a little and comes back; hold fights only what is in reach
+const STANCES = { aggressive: 'Aggressive', defensive: 'Defensive', hold: 'Hold ground' };
+const STANCE_LEASH = 14;
 const HELP_RANGE = 8;           // idle fighters this close come to a friend's aid
 const WINDUP = 0.3;             // from the start of a swing to the moment it lands
 const SWING_TIME = WINDUP * 2;
@@ -1296,33 +1424,6 @@ function unfloor(group) {
   group.userData.sunk = height;
 }
 
-// ---------- Town center ----------
-function createTownCenter() {
-  const { group } = fromBoxes([
-  [9, 0.2, 9, 0xb8a98a, 0, 0.1, 0],                       // stone yard
-  [6.4, 0.5, 5.4, 0x8a8078, 0, 0.45, -0.8],               // plinth
-  [6, 2.6, 5, 0xd9bd86, 0, 2, -0.8],                      // main hall
-  [6.6, 0.5, 5.6, 0x9b3b2e, 0, 3.55, -0.8],               // stepped roof
-  [5, 0.5, 4, 0x8c3328, 0, 4.05, -0.8],
-  [3.4, 0.5, 2.4, 0x7d2c23, 0, 4.55, -0.8],
-  [1.8, 2, 0.15, 0x4a2f1b, 0, 1.2, 1.75],                 // door and steps
-  [2.6, 0.2, 0.6, 0x8a8078, 0, 0.3, 2.3],
-  [2.2, 0.2, 0.4, 0x9a9088, 0, 0.5, 2],
-  ...[-2.1, 2.1].map(px => [0.8, 0.8, 0.1, 0x3b5a7a, px, 2.2, 1.72]),     // windows
-  ...[-3.05, 3.05].flatMap(px => [-2, 0.4].map(pz => [0.1, 0.8, 0.8, 0x3b5a7a, px, 2.2, pz])),
-  ...[-3.6, 3.6].flatMap(px => [-3.6, 3.6].flatMap(pz => [   // corner turrets
-    [1.3, 2.4, 1.3, 0xc4a874, px, 1.4, pz],
-    [1.6, 0.3, 1.6, 0x7a6a55, px, 2.75, pz],
-    [1, 0.5, 1, 0x9b3b2e, px, 3.15, pz],
-  ])),
-  ...[-2.2, 2.2].map(px => [2, 0.6, 0.3, 0xa89878, px, 0.5, 3.9]),        // low front wall
-  [0.12, 2.2, 0.12, 0xdddddd, 0, 5.9, -0.8],              // flag
-  [1.3, 0.8, 0.1, 0x2a6bd4, 0.7, 6.55, -0.8],
-  ]);
-  unfloor(group);
-  group.userData.flag = group.children.slice(-2);       // pole and cloth
-  return { group };
-}
 
 // Everything units must walk around
 const buildings = [];
@@ -1559,37 +1660,6 @@ function voxelMaterial(built, team) {
   return material;
 }
 
-const OLD_HOUSES = [
-  () => {                       // cottage with a red pointed roof
-    const { group } = fromBoxes([[3.2, 0.25, 3.2, 0x8a8078, 0, 0.12, 0], [3, 1.6, 3, 0xd9c7a0, 0, 0.8, 0],
-      [0.8, 1, 0.15, 0x4a2f1b, 0, 0.5, 1.5], [1.2, 0.12, 0.4, 0x5c3d22, 0, 1.15, 1.65],
-      [0.5, 0.5, 0.08, 0x3b5a7a, -0.95, 0.95, 1.52], [0.5, 0.5, 0.08, 0x3b5a7a, 0.95, 0.95, 1.52],
-      [0.4, 1.4, 0.4, 0x8a8078, 0.9, 2.5, -0.6]]);
-    group.add(cone(2.4, 1.4, 0x8b4a2b, 2.3));
-    return group;
-  },
-  () => fromBoxes([             // long thatched house
-    [3, 1.3, 2.6, 0x9a7148, 0, 0.65, 0], [3.2, 0.4, 3, 0xd9b44a, 0, 1.5, 0], [3.2, 0.4, 2, 0xcba53c, 0, 1.9, 0],
-    [3.2, 0.4, 1, 0xbf9932, 0, 2.3, 0], [0.7, 0.95, 0.12, 0x3a2a1a, -0.6, 0.48, 1.32],
-    [0.6, 0.45, 0.1, 0x3b5a7a, 0.7, 0.75, 1.32], [0.8, 0.12, 0.3, 0x2f7d32, 0.7, 0.45, 1.42],
-  ]).group,
-  () => fromBoxes([             // stone house with a roof terrace
-    [3, 1.8, 3, 0xa8a49a, 0, 0.9, 0], [3.2, 0.2, 3.2, 0x7f7b72, 0, 1.9, 0],
-    ...[-1.4, 1.4].flatMap(x => [-1.4, 0, 1.4].map(z => [0.35, 0.35, 0.35, 0x8a8078, x, 2.15, z])),
-    [1.4, 0.9, 1.4, 0xbdb8ac, -0.6, 2.45, -0.6], [1.6, 0.2, 1.6, 0x7a2e2e, -0.6, 3, -0.6],
-    [0.8, 1.1, 0.15, 0x4a2f1b, 0.5, 0.55, 1.5], [0.5, 0.5, 0.1, 0x3b5a7a, -0.8, 1.1, 1.52],
-    [0.6, 0.6, 0.6, 0xa87d4a, 0.8, 2.3, 0.7],
-  ]).group,
-  () => {                       // tall timber house with a blue roof
-    const { group } = fromBoxes([[2.6, 1.2, 2.6, 0xf1e6cc, 0, 0.6, 0], [3, 1.1, 3, 0xf1e6cc, 0, 1.75, 0],
-      [3.05, 0.15, 3.05, 0x5c3d22, 0, 1.22, 0], [3.05, 0.15, 3.05, 0x5c3d22, 0, 2.32, 0],
-      ...[-1.45, 0, 1.45].map(x => [0.14, 1.1, 0.14, 0x5c3d22, x, 1.75, 1.47]),
-      [0.45, 0.5, 0.08, 0x3b5a7a, -0.72, 1.75, 1.52], [0.45, 0.5, 0.08, 0x3b5a7a, 0.72, 1.75, 1.52],
-      [0.7, 0.95, 0.12, 0x4a2f1b, 0, 0.48, 1.32]]);
-    group.add(cone(2.35, 1.5, 0x3a5a8a, 3.1));
-    return group;
-  },
-];
 
 function voxelHouse(built, owner) {
   const material = voxelMaterial(built, owner?.color ?? BLUE), group = new THREE.Group();
@@ -1605,46 +1675,25 @@ const createCottage = (x, z, owner) => voxelHouse(cottage ??= buildVoxels(unpack
 // The chunky house: big blocks and few details, drawn here block by block.
 // x runs across, y from the front (0) to the back, z upwards.
 function chunkyModel() {
-  const size = [15, 13, 19], [nx, ny, nz] = size;
-  const grid = new Uint8Array(nx * ny * nz);
-  //               1 2 roof      3 4 plaster    5 timber  6 7 stone       8 door    9 window
-  const colours = [0x2a6bd4, 0x2258b0, 0xe8d9b0, 0xddcb9c, 0x6b4528, 0x8f8b80, 0x77736a, 0x4a2e1a, 0xffd56a, 0x2154ae];
-  // a box of blocks, from and up to; two colours are mixed block by block
-  const fill = (x0, x1, y0, y1, z0, z1, colour, other = colour) => {
-    for (let z = z0; z <= z1; z++) {
-      for (let y = y0; y <= y1; y++) {
-        for (let x = x0; x <= x1; x++) grid[x + nx * (y + ny * z)] = (x * 7 + y * 13 + z * 5) % 4 ? colour : other;
-      }
-    }
-  };
-  fill(1, 13, 1, 11, 0, 1, 6, 7);                                        // stone foot
-  fill(1, 13, 1, 11, 2, 8, 3, 4);                                        // walls
-  for (const x of [1, 13]) for (const y of [1, 11]) fill(x, x, y, y, 2, 8, 5);      // corner posts
-  fill(1, 13, 1, 1, 8, 8, 5);                                            // beam over the front
-  fill(1, 13, 11, 11, 8, 8, 5);
-  for (let i = 0; i <= 6; i++) {                                         // roof, a step at a time, gable to the front
-    const z = 9 + i;
-    fill(Math.max(i, 1), Math.min(14 - i, 13), 1, 11, z, z, 3, 4);      // the gable wall under it
-    for (const [x0, x1] of [[i, Math.min(i + 1, 7)], [Math.max(13 - i, 7), 14 - i]]) {
-      fill(x0, x1, 0, 12, z, z, 1, 10);
-      fill(x0, x1, 0, 0, z, z, 2);                                       // only the outline is in the owner's colour
-      fill(x0, x1, 12, 12, z, z, 2);
-      if (i === 0) fill(x0, x1, 0, 12, z, z, 2);
-    }
-  }
-  fill(6, 8, 1, 1, 10, 11, 9);                                           // little window in the gable
-  fill(10, 11, 7, 8, 9, 17, 6, 7);                                       // chimney
-  fill(10, 11, 7, 8, 18, 18, 7);
-  fill(3, 5, 1, 1, 0, 5, 8);                                             // door, with a beam over it
-  fill(3, 5, 1, 1, 6, 6, 5);
-  fill(3, 5, 0, 0, 0, 0, 6);                                             // step
-  fill(9, 11, 1, 1, 4, 6, 9);                                            // front window
-  fill(9, 11, 0, 0, 3, 3, 5);                                            // its sill
-  for (const x of [1, 13]) fill(x, x, 5, 7, 4, 6, 9);                    // a window in each side
-  return { size, grid, colours, roof: [1, 10, 2], team: [2], glow: [9], shade: 0.78, middle: [7.5, 6.5] };
+  const k = voxelKit(30, 30, 38), D = 4;                                 // room in front for the doorstep
+  const F = (x0, x1, y0, y1, z0, z1, colour) => k.fill(x0, x1, y0 + D, y1 + D, z0, z1, colour);
+  F(2, 27, 2, 23, 0, 3, k.stone);                                        // stone foot
+  F(2, 27, 2, 23, 4, 17, k.plaster);                                     // walls
+  for (const x of [2, 27]) for (const y of [2, 23]) F(x, x + (x < 10 ? 1 : -1), y, y + (y < 10 ? 1 : -1), 4, 17, 7);   // corner posts
+  F(2, 27, 2, 3, 16, 17, 7);                                             // beams over the front and back
+  F(2, 27, 22, 23, 16, 17, 7);
+  k.roof('y', 0, 29, D, 25 + D, 18, 0.55, [2, 27, 2 + D, 23 + D]);       // the same tiled roof as the town hall, gable to the front
+  k.pane(13, 16, 2 + D, 21, 24, false);                                  // little window in the gable
+  F(20, 23, 14, 17, 18, 35, k.stone);                                    // chimney
+  F(19, 24, 13, 18, 36, 36, 9);
+  F(20, 23, 14, 17, 37, 37, k.stone);
+  k.door(6, 11, 2 + D, 11);                                              // the same arched door and barred windows as the town hall
+  k.pane(18, 21, 2 + D, 7, 13, false);
+  for (const [x, out] of [[2, -1], [27, 1]]) k.sidePane(x, out, 10 + D, 15 + D, 7, 13);
+  return { ...k.done(), shade: 0.78, middle: [15, 13 + D] };
 }
 let chunky = null;
-const createChunky = (x, z, owner) => voxelHouse(chunky ??= buildVoxels(chunkyModel(), 0.2), owner);
+const createChunky = (x, z, owner) => voxelHouse(chunky ??= buildVoxels(chunkyModel(), 0.1), owner);
 
 // The timber house: a cross gable with swooping roofs, stone below and plaster above.
 // Voxel art lives on relief, so tiles, stones and frames all stand a block in or out.
@@ -1779,128 +1828,26 @@ function timberModel() {
 let halfTimber = null;
 const createHalfTimber = (x, z, owner) => voxelHouse(halfTimber ??= buildVoxels(timberModel(), 0.1), owner);
 
-// The mill comes in stone or timber
-const createStoneMill = () => createMill(true), createTimberMill = () => createMill(false);
 
 // Two looks for a mill, each with turning blades
 function millField(group) {
   group.add(...createWheat().group.children);
 }
 
-function createMill(stone) {
-  const { group } = fromBoxes(stone
-    ? [[4, 0.4, 4, 0x8d8d8d, 0, 0.2, 0], [2.8, 1.4, 2.8, 0x9a9a92, 0, 1.1, 0], [2.3, 1.2, 2.3, 0xb0ada2, 0, 2.4, 0],
-      [1.9, 0.6, 1.9, 0xc4c0b4, 0, 3.3, 0], [0.8, 1.1, 0.1, 0x5c3d22, 0, 0.95, 1.44],
-      [0.45, 0.45, 0.1, 0x3b5a7a, 0, 2.4, 1.17], [0.6, 0.6, 0.6, 0x8b5a2b, -1.5, 0.7, 1.4]]
-    : [[4, 0.4, 4, 0x8d8d8d, 0, 0.2, 0], [2.2, 3, 2.2, 0xe6e0d0, 0, 1.9, 0], [2.6, 0.6, 2.6, 0x6b4a2b, 0, 3.7, 0],
-      [0.7, 1.1, 0.1, 0x5c3d22, 0, 0.95, 1.14], [0.5, 0.5, 0.08, 0x3b5a7a, 0, 2, 1.14],
-      [2.9, 0.15, 2.9, 0x5c3d22, 0, 3.4, 0], [0.55, 0.5, 0.45, 0xe8dcb0, -1.5, 0.65, 1.4],
-      [0.55, 0.5, 0.45, 0xe8dcb0, -1.55, 0.65, 0.8]]);
-  unfloor(group);
-  if (stone) group.add(cone(1.6, 1.3, 0x3a5a8a, 3.85));
-  const blades = new THREE.Group();
-  const [arm, cloth] = stone ? [0x4a2f1b, 0xc9b88a] : [0x7a5a36, 0x7a5a36];
-  blades.add(box(3.2, 0.35, 0.1, arm), box(0.35, 3.2, 0.1, arm));
-  if (stone) for (const [x, y] of [[1.15, 0.3], [-1.15, -0.3], [-0.3, 1.15], [0.3, -1.15]]) {
-    const vane = box(x % 1.15 ? 0.3 : 0.9, x % 1.15 ? 0.9 : 0.3, 0.08, cloth);
-    vane.position.set(x, y, 0);
-    blades.add(vane);
-  }
-  blades.position.set(0, 2.2, stone ? 1.55 : 1.25);
-  group.add(blades);
-  millField(group);
-  return { group, blades };
-}
 
 // Where every cotton plant grows: rows north and south of the farmhouse, and more at its sides
-const COTTON_PLANTS = [
-  ...[-4.4, -3.55, -2.7, 2.7, 3.55, 4.4].flatMap(z => Array.from({ length: 12 }, (_, i) => [-4.4 + i * 0.8, z])),
-  ...[-4.4, -3.55, -2.7, 2.7, 3.55, 4.4].flatMap(x => [-1.1, 0, 1.1].map(z => [x, z])),
-];
-
-// A small farmhouse in the middle of its cotton fields
-function createCottonFarm() {
-  const parts = [
-    [2.6, 1.6, 2.2, 0xd8b98a, 0, 0.95, -0.2],                             // walls
-    [2.8, 0.14, 2.4, 0x5c3d22, 0, 1.8, -0.2],
-    [0.65, 1, 0.1, 0x4a2f1b, 0, 0.65, 0.95],                              // door
-    [0.45, 0.45, 0.08, 0x3b5a7a, -0.85, 1.1, 0.92], [0.45, 0.45, 0.08, 0x3b5a7a, 0.85, 1.1, 0.92],
-    [1.4, 0.12, 0.7, 0xa83c2e, 0, 1.4, 1.2],                              // porch
-    [0.1, 1.3, 0.1, 0x5c3d22, -0.65, 0.7, 1.45], [0.1, 1.3, 0.1, 0x5c3d22, 0.65, 0.7, 1.45],
-    [0.35, 1, 0.35, 0x8a8078, 0.85, 2.6, -0.7],                           // chimney
-    [0.6, 0.45, 0.5, 0xf1efe4, -1.2, 0.38, 1.3], [0.62, 0.1, 0.52, 0x8a5a2b, -1.2, 0.38, 1.3],   // bale
+const COTTON_PLANTS = (() => {
+  const steps = Array.from({ length: 7 }, (_, i) => 2.2 + i * 0.4), across = Array.from({ length: 24 }, (_, i) => -4.6 + i * 0.4);
+  const side = Array.from({ length: 7 }, (_, i) => -1.2 + i * 0.4);
+  return [
+    ...[...steps, ...steps.map(z => -z)].flatMap(z => across.map(x => [x, z])),
+    ...[...steps, ...steps.map(x => -x)].flatMap(x => side.map(z => [x, z])),
   ];
-  for (const [x, z] of COTTON_PLANTS) {
-    parts.push([0.1, 0.45, 0.1, 0x3f7d32, x, 0.32, z], [0.3, 0.14, 0.3, 0x3f7d32, x, 0.45, z],
-      [0.26, 0.24, 0.26, 0xf7f7f2, x, 0.66, z]);
-  }
-  for (const x of [-4.9, 0, 4.9]) {                                       // fence posts
-    for (const z of [-4.9, 0, 4.9]) if (x || z) parts.push([0.18, 0.9, 0.18, 0x5c3d22, x, 0.45, z]);
-  }
-  const { group } = fromBoxes(parts);
-  group.add(cone(2.1, 1.3, 0xa83c2e, 2.5));
-  group.children.at(-1).position.z = -0.2;
-  return { group };
-}
+})();
 
-function createFortress() {
-  const stone = 0x9a9a92, parts = [[8, 0.3, 8, 0x7f7b72, 0, 0.15, 0]];
-  for (const side of [-3.4, 3.4]) {
-    parts.push([6, 1.8, 0.6, stone, 0, 1.1, side], [0.6, 1.8, 6, stone, side, 1.1, 0]);      // curtain walls
-    for (const i of [-1.6, -0.55, 0.55, 1.6]) parts.push([0.5, 0.4, 0.6, STONE, i, 2.2, side], [0.6, 0.4, 0.5, STONE, side, 2.2, i]);
-  }
-  for (const x of [-3.3, 3.3]) for (const z of [-3.3, 3.3]) {                                // corner towers
-    parts.push([1.6, 3.2, 1.6, 0xa8a49a, x, 1.75, z], [1.85, 0.3, 1.85, STONE, x, 3.45, z]);
-    for (const dx of [-0.65, 0.65]) for (const dz of [-0.65, 0.65]) parts.push([0.45, 0.45, 0.45, STONE, x + dx, 3.8, z + dz]);
-  }
-  parts.push([3.6, 3.6, 3.2, 0xbdb8ac, 0, 2.1, -0.4], [4, 0.3, 3.6, STONE, 0, 4.05, -0.4],   // keep
-    [1.7, 1.9, 0.2, STONE, 0, 1.25, 3.72], [1.3, 1.6, 0.2, 0x4a2f1b, 0, 1.1, 3.8],            // gate
-    [0.5, 0.8, 0.1, 0x3b5a7a, -0.9, 3.1, 1.22], [0.5, 0.8, 0.1, 0x3b5a7a, 0.9, 3.1, 1.22],
-    [0.6, 1.5, 0.1, 0x2a6bd4, 0, 2.7, 1.25],
-    [0.14, 2, 0.14, 0x5c3d22, 1.6, 5.2, -1.6], [1.1, 0.6, 0.08, 0x2a6bd4, 2.2, 5.9, -1.6]);   // flag
-  for (const x of [-1.7, -0.6, 0.6, 1.7]) for (const z of [-1.9, 1.1]) parts.push([0.45, 0.5, 0.45, STONE, x, 4.45, z]);
-  const model = fromBoxes(parts);
-  unfloor(model.group);
-  return model;
-}
 
-function createBarracks() {
-  const group = new THREE.Group();
-  const hall = box(5, 1.8, 3.4, 0x8a8f99);
-  hall.position.set(0, 0.9, -0.8);
-  const top = box(5, 0.5, 3.6, 0x7a2e2e);
-  top.position.set(0, 2.05, -0.8);
-  const entry = box(1.2, 1.3, 0.15, 0x3a2a1a);
-  entry.position.set(0, 0.65, 0.95);
-  group.add(hall, top, entry);
 
-  // Fenced training yard with two banners
-  for (const side of [-1, 1]) {
-    const fence = box(0.2, 0.6, 1.6, 0x7a5a36);
-    fence.position.set(side * 2.4, 0.3, 1.7);
-    const pole = box(0.12, 2.4, 0.12, 0xdddddd);
-    pole.position.set(side * 1.8, 1.2, 2.2);
-    const banner = box(0.7, 0.9, 0.08, 0xc0392b);
-    banner.position.set(side * 1.8, 1.9, 2.3);
-    group.add(fence, pole, banner);
-  }
-  return { group };
-}
 
-// Sits on the bank, with a pier reaching into the river
-function createDock(x, z) {
-  const toRiver = Math.sign(riverX(z) - x);
-  // From the platform edge to a little way into the water
-  const length = Math.abs(riverX(z) - x) - RIVER_HALF - 2 + 2.5;
-  const group = new THREE.Group();
-  const add = (mesh, px, py, pz) => { mesh.position.set(px, py, pz); group.add(mesh); };
-  add(box(4, 0.4, 4, 0x8a6236), 0, 0.2, 0);
-  add(box(2, 1.4, 2.4, 0xd9c7a0), -toRiver * 0.7, 1.1, -0.4);
-  add(box(2.3, 0.4, 2.7, 0x2a6bd4), -toRiver * 0.7, 2, -0.4);
-  add(box(length, 0.2, 1.6, 0xa87d4a), toRiver * (2 + length / 2), 0.2, 0);
-  for (const end of [-0.7, 0.7]) add(box(0.25, 0.9, 0.25, 0x5c3d22), toRiver * (1.8 + length), 0.3, end);
-  return { group };
-}
 
 function createWall() {
   const group = new THREE.Group();
@@ -2037,42 +1984,7 @@ function fromBoxes(parts) {
 const posts = (dx, dz, height, color) => [-dx, dx].flatMap(px => [-dz, dz].map(pz =>
   [0.2, height, 0.2, color, px, height / 2, pz]));
 
-const createLumberCamp = () => fromBoxes([
-  ...posts(1.2, 1.2, 1.4, 0x6b4a2b),
-  [3, 0.3, 3, 0x2f6b3a, 0, 1.55, 0],
-  ...[-0.5, 0, 0.5].map(pz => [2, 0.4, 0.4, 0x8a5a2b, 0, 0.2, pz]),     // logs
-  [1.4, 0.4, 0.4, 0xa87d4a, 0, 0.6, 0],
-]);
 
-// A way into the mountain: its back (-z) goes against the rock, the rails run out of the front
-function createMine() {
-  const rock = 0x77746a, timber = 0x6b4226;
-  const { group } = fromBoxes([
-    [2, 2.1, 1.1, 0x0d0b09, 0, 1.05, -1.4],                                           // the dark tunnel
-    [3.2, 0.5, 1.5, 0x87847a, 0, 2.8, -1.25], [2.2, 0.45, 1.1, rock, -0.2, 3.25, -1.4],
-    [0.5, 0.8, 0.8, rock, -1.4, 0.4, -1.5], [0.5, 0.5, 0.6, rock, 1.4, 0.25, -1.6],
-    ...[0.1, -0.8].flatMap(z => [[0.24, 2.3, 0.24, timber, -0.98, 1.15, z], [0.24, 2.3, 0.24, timber, 0.98, 1.15, z],
-      [2.5, 0.26, 0.3, 0x8a5a2b, 0, 2.4, z]]),
-    ...[-1.2, -0.6, 0, 0.6, 1.2, 1.75].map(z => [1.2, 0.08, 0.22, 0x5c3d22, 0, 0.12, z]),   // sleepers and rails
-    [0.09, 0.1, 3.5, 0x9a9ea6, -0.38, 0.2, 0.2], [0.09, 0.1, 3.5, 0x9a9ea6, 0.38, 0.2, 0.2],
-    [0.7, 0.35, 0.7, 0x6a665c, 1.55, 0.18, 0.9], [0.3, 0.25, 0.3, 0xf2c230, 1.45, 0.45, 0.85], [0.22, 0.22, 0.22, 0xc9d8e6, 1.75, 0.4, 1.1],
-  ]);
-  const cart = fromBoxes([[0.9, 0.45, 0.8, 0x5a4636, 0, 0.62, 0], [0.98, 0.09, 0.88, 0x3a3d42, 0, 0.86, 0],
-    [0.34, 0.26, 0.34, 0xf2c230, -0.18, 0.98, 0.08], [0.3, 0.3, 0.3, 0x9fb2c4, 0.2, 0.98, -0.1], [0.22, 0.2, 0.22, 0xffd454, 0.1, 0.98, 0.22],
-    ...[-0.42, 0.42].flatMap(x => [-0.26, 0.26].map(z => [0.12, 0.28, 0.28, 0x222428, x, 0.36, z]))]).group;
-  cart.position.z = 0.9;
-  group.add(cart);
-  // a lamp over the door for everyone inside
-  const heads = Array.from({ length: CAPACITY.mine }, (_, i) => {
-    const lamp = box(0.18, 0.22, 0.08, 0xffd75e);
-    lamp.material.emissive.set(0x8a6a10);
-    lamp.position.set(-1.35 + i * 0.3, 2.8, -0.46);
-    lamp.visible = false;
-    group.add(lamp);
-    return lamp;
-  });
-  return { group, cart, heads };
-}
 
 // Which way the mountain is from a mine here, or nothing: it takes a wide face with a deep mountain behind it
 function mineFacing(x, z) {
@@ -2101,81 +2013,12 @@ function updateMine(b, dt) {
   if (b.owner === me) showStock();
 }
 
-const createMiningCamp = () => fromBoxes([
-  ...posts(1.2, 1.2, 1.4, 0x6b4a2b),
-  [3, 0.3, 3, 0x6f6f78, 0, 1.55, 0],
-  [1, 0.6, 1.4, 0x4a3a2a, -0.4, 0.45, 0],                               // cart
-  [0.7, 0.25, 1, 0xf2c230, -0.4, 0.85, 0],
-  [0.7, 0.5, 0.7, 0x7d7d7d, 0.8, 0.25, 0.5],
-]);
 
-function createMarket() {
-  const model = fromBoxes([
-  [4, 0.2, 4, 0xbfae8a, 0, 0.1, 0],
-  ...posts(1.6, 1.4, 1.8, 0x7a5a36),
-  ...[-1.5, -0.5, 0.5, 1.5].map((px, i) => [1, 0.25, 3.4, i % 2 ? 0xf4f1e6 : 0xc0392b, px, 1.9, 0]),
-  [2.6, 0.7, 0.8, 0x8a6236, 0, 0.55, 0.8],                              // counter
-  [0.4, 0.4, 0.4, 0xd63b5b, -0.8, 1.1, 0.8],
-  [0.4, 0.4, 0.4, 0xf2c230, 0, 1.1, 0.8],
-  [0.4, 0.4, 0.4, 0x27703a, 0.8, 1.1, 0.8],
-]);
-  unfloor(model.group);
-  return model;
-}
 
-const createStable = () => fromBoxes([
-  [5, 1.8, 2.6, 0xa85c3a, 0, 0.9, -1.1],
-  [5.2, 0.5, 3, 0x5c3d22, 0, 2.05, -1.1],
-  ...[-1.5, 0, 1.5].map(px => [0.9, 1.2, 0.1, 0x3a2a1a, px, 0.6, 0.22]),  // stalls
-  ...posts(2.3, 0.1, 0.8, 0x7a5a36).map(q => [q[0], q[1], q[2], q[3], q[4], q[5], q[6] + 2.2]),
-  [4.6, 0.12, 0.12, 0x7a5a36, 0, 0.65, 2.3],                            // fence rail
-  [1, 0.5, 0.6, 0xd9c14a, 1.3, 0.25, 1.2],                              // hay
-]);
 
-const createWorkshop = () => fromBoxes([
-  [5, 2, 3, 0x6f6a60, 0, 1, -0.9],
-  [5.2, 0.4, 3.2, 0x3a3d42, 0, 2.2, -0.9],
-  [1.8, 1.5, 0.1, 0x222428, 0, 0.75, 0.62],                             // wide door
-  [0.18, 1, 1, 0x5c3d22, -1.9, 0.5, 1.5],                               // spare wheel
-  [0.45, 0.45, 1.8, 0x3a3d42, 1.6, 0.6, 1.5],                           // spare barrel
-  [1, 0.4, 1, 0x8a6236, 1.6, 0.2, 1.5],
-]);
 
-const createBlacksmith = () => fromBoxes([
-  [3, 1.6, 3, 0x7d6f66, -0.4, 0.8, -0.3],
-  [3.3, 0.45, 3.3, 0x44302a, -0.4, 1.8, -0.3],
-  [0.7, 2.4, 0.7, 0x555555, 1.4, 1.2, -1.2],                            // chimney
-  [0.5, 0.2, 0.5, 0xff7a1a, 1.4, 2.5, -1.2],
-  [0.4, 0.5, 0.4, 0x222428, 0.8, 0.25, 1.6],                            // anvil
-  [0.9, 0.25, 0.45, 0x222428, 0.8, 0.62, 1.6],
-]);
 
-function createTower() {
-  const { group } = fromBoxes([
-  [1.6, 3.6, 1.6, 0x9a9a92, 0, 1.8, 0],
-  [2, 0.3, 2, 0x7f7f78, 0, 3.75, 0],
-  ...posts(0.75, 0.75, 0.8, 0x5c3d22).map(q => [q[0], q[1], q[2], q[3], q[4], q[5] + 3.9, q[6]]),
-  [2.1, 0.3, 2.1, 0x7a2e2e, 0, 4.8, 0],
-]);
-  // One head shows on the platform for each villager inside
-  const heads = Array.from({ length: CAPACITY.tower }, (_, i) => {
-    const head = box(0.28, 0.28, 0.28, 0xf1c27d);
-    const angle = i / CAPACITY.tower * Math.PI * 2;
-    head.position.set(Math.cos(angle) * 0.75, 4.1, Math.sin(angle) * 0.75);
-    head.visible = false;
-    group.add(head);
-    return head;
-  });
-  return { group, heads };
-}
 
-const createHealer = () => fromBoxes([
-  [3, 1.5, 3, 0xf4f1e6, 0, 0.75, 0],
-  [3.2, 0.4, 3.2, 0x3f8f6a, 0, 1.7, 0],
-  [0.3, 0.2, 1.3, 0x2fbf4a, 0, 2, 0],                                   // green cross
-  [1.3, 0.2, 0.3, 0x2fbf4a, 0, 2, 0],
-  [0.8, 1, 0.1, 0x4a2f1b, 0, 0.5, 1.52],
-]);
 
 // Where a bridge across this part of the river sits, and how long it is
 function bridgeSpan(z) {
@@ -2465,6 +2308,63 @@ function makeGate(player, ids) {
   navGrids = {};
   updateStatus();
 }
+
+// ---------- Sound ----------
+// Little synthesised clashes, thuds and booms: no files to load. Louder the closer the camera is. Quote (') mutes.
+let soundOn = true;
+try { soundOn = localStorage.getItem('empireSound') !== 'off'; } catch { /* private windows */ }
+let audio = null, hissBuffer = null, soundWindow = 0, soundCount = 0;
+const wakeSound = () => {
+  if (audio) return audio.state === 'suspended' ? audio.resume() : null;
+  const Context = window.AudioContext ?? window.webkitAudioContext;
+  if (!Context) return;
+  audio = new Context();
+  hissBuffer = audio.createBuffer(1, audio.sampleRate * 0.6, audio.sampleRate);
+  const data = hissBuffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+};
+addEventListener('pointerdown', wakeSound);
+addEventListener('keydown', wakeSound);
+
+function playSound(kind, x, z) {
+  if (!soundOn || !audio || audio.state !== 'running') return;
+  const away = Math.hypot(x - cameraFocus.x, z - cameraFocus.z);
+  const volume = Math.max(0, 1 - away / 50) ** 2 * 0.3;
+  if (volume < 0.01) return;
+  const now = performance.now();
+  if (now - soundWindow > 100) [soundWindow, soundCount] = [now, 0];
+  if (++soundCount > 7) return;                              // a big battle is a roar, not a hundred clicks
+  const t = audio.currentTime, pitch = 0.85 + Math.random() * 0.3;
+  const out = audio.createGain();
+  out.connect(audio.destination);
+  const hiss = (type, freq, length, level) => {
+    const src = audio.createBufferSource(), filter = audio.createBiquadFilter(), gain = audio.createGain();
+    src.buffer = hissBuffer;
+    Object.assign(filter, { type });
+    filter.frequency.value = freq * pitch;
+    gain.gain.setValueAtTime(level, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + length);
+    src.connect(filter).connect(gain).connect(out);
+    src.start(t, Math.random() * 0.3, length);
+  };
+  const tone = (type, from, to, length, level) => {
+    const osc = audio.createOscillator(), gain = audio.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(from * pitch, t);
+    osc.frequency.exponentialRampToValueAtTime(to * pitch, t + length);
+    gain.gain.setValueAtTime(level, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + length);
+    osc.connect(gain).connect(out);
+    osc.start(t);
+    osc.stop(t + length);
+  };
+  out.gain.value = volume;
+  if (kind === 'clash') { hiss('bandpass', 2600, 0.07, 1); tone('triangle', 1300, 900, 0.09, 0.35); }
+  else if (kind === 'thud') { hiss('lowpass', 500, 0.09, 1); tone('sine', 140, 60, 0.11, 0.7); }
+  else if (kind === 'death') { hiss('lowpass', 700, 0.25, 0.6); tone('sawtooth', 260, 70, 0.35, 0.25); }
+  else if (kind === 'boom') { out.gain.value = volume * 2; hiss('lowpass', 400, 0.6, 1.2); tone('sine', 90, 30, 0.5, 1); }
+}
+const hitSound = victim => victim.mount || ['villager', 'archer', 'horseArcher', 'musketeer', 'bear', 'boat'].includes(victim.type) ? 'thud' : 'clash';
 
 // ---------- Construction ----------
 const dust = [];
@@ -2932,16 +2832,14 @@ function townHallExtras(group, owner) {
 // Four plots of wheat round a windmill, with bare paths between them
 function wheatModel() {
   const k = voxelKit(80, 80, 6);
-  for (const px of [2, 54]) {
-    for (const py of [2, 54]) {
-      for (let x = px; x < px + 24; x++) {
-        for (let y = py; y < py + 24; y++) {
-          if ((y - py) % 4 === 3 || k.luck(x, y, 7) < 30) continue;       // furrows and gaps
-          const tall = 2 + (k.luck(x, y, 3) % 3);
-          k.fill(x, x, y, y, 0, tall - 1, 19);
-          k.put(x, y, tall, k.luck(x, y, 5) < 50 ? 17 : 6);                 // the ear
-        }
-      }
+  for (let x = 1; x < 79; x++) {
+    for (let y = 1; y < 79; y++) {
+      const round = Math.hypot(x - 40, y - 40);
+      if (round < 14.5 || (Math.abs(x - 40) < 4 && y < 40)) continue;    // the mill, and the way to its door
+      if (y % 6 === 5 || k.luck(x, y, 7) < 10) continue;                 // a furrow every so often, and the odd gap
+      const tall = 2 + (k.luck(x, y, 3) % 3);
+      k.fill(x, x, y, y, 0, tall - 1, 19);
+      k.put(x, y, tall, k.luck(x, y, 5) < 50 ? 17 : 6);                  // the ear
     }
   }
   return k.done();
@@ -3361,44 +3259,22 @@ const DESIGNS = {
     { key: 'cottage', name: 'Timber cottage', create: createCottage, voxel: true },
     { key: 'chunky', name: 'Chunky house', create: createChunky, voxel: true },
     { key: 'halfTimber', name: 'Timber house', create: createHalfTimber, voxel: true },
-    { key: 'redRoof', name: 'Red roof', create: () => ({ group: OLD_HOUSES[0]() }) },
-    { key: 'thatched', name: 'Thatched long house', create: () => ({ group: OLD_HOUSES[1]() }) },
-    { key: 'terrace', name: 'Stone terrace', create: () => ({ group: OLD_HOUSES[2]() }) },
-    { key: 'blueRoof', name: 'Tall blue roof', create: () => ({ group: OLD_HOUSES[3]() }) },
   ],
-  mill: [
-    { key: 'voxel', name: 'Voxel windmill', create: createWindmill, voxel: true },
-    { key: 'stone', name: 'Stone windmill', create: createStoneMill },
-    { key: 'timber', name: 'Timber windmill', create: createTimberMill },
-  ],
-  tower: [{ key: 'voxel', name: 'Voxel watchtower', create: createWatchtower, voxel: true },
-    { key: 'classic', name: 'Old watchtower', create: createTower }],
-  blacksmith: [{ key: 'voxel', name: 'Voxel smithy', create: createSmithy, voxel: true },
-    { key: 'classic', name: 'Old blacksmith', create: createBlacksmith }],
-  barracks: [{ key: 'voxel', name: 'Voxel barracks', create: createVoxelBarracks, voxel: true },
-    { key: 'classic', name: 'Old barracks', create: createBarracks }],
-  healer: [{ key: 'voxel', name: 'Voxel chapel', create: createChapel, voxel: true },
-    { key: 'classic', name: 'Old healer', create: createHealer }],
-  townCenter: [{ key: 'voxel', name: 'Voxel town hall', create: createTownHall, voxel: true },
-    { key: 'classic', name: 'Old town center', create: createTownCenter }],
-  lumberCamp: [{ key: 'voxel', name: 'Voxel lumber camp', create: createVoxelLumber, voxel: true },
-    { key: 'classic', name: 'Old lumber camp', create: createLumberCamp }],
-  miningCamp: [{ key: 'voxel', name: 'Voxel mining camp', create: createVoxelMining, voxel: true },
-    { key: 'classic', name: 'Old mining camp', create: createMiningCamp }],
-  market: [{ key: 'voxel', name: 'Voxel market', create: createVoxelMarket, voxel: true },
-    { key: 'classic', name: 'Old market', create: createMarket }],
-  stable: [{ key: 'voxel', name: 'Voxel stable', create: createVoxelStable, voxel: true },
-    { key: 'classic', name: 'Old stable', create: createStable }],
-  workshop: [{ key: 'voxel', name: 'Voxel siege workshop', create: createVoxelWorkshop, voxel: true },
-    { key: 'classic', name: 'Old siege workshop', create: createWorkshop }],
-  fortress: [{ key: 'voxel', name: 'Voxel fortress', create: createVoxelFortress, voxel: true },
-    { key: 'classic', name: 'Old fortress', create: createFortress }],
-  mine: [{ key: 'voxel', name: 'Voxel mine', create: createVoxelMine, voxel: true },
-    { key: 'classic', name: 'Old mine', create: createMine }],
-  dock: [{ key: 'voxel', name: 'Voxel dock', create: createVoxelDock, voxel: true },
-    { key: 'classic', name: 'Old dock', create: (x = riverX(0) - 6, z = 0) => createDock(x, z) }],
-  cottonFarm: [{ key: 'voxel', name: 'Voxel cotton farm', create: createVoxelCottonFarm, voxel: true },
-    { key: 'classic', name: 'Old cotton farm', create: createCottonFarm }],
+  mill: [{ key: 'voxel', name: 'Voxel windmill', create: createWindmill, voxel: true }],
+  tower: [{ key: 'voxel', name: 'Voxel watchtower', create: createWatchtower, voxel: true }],
+  blacksmith: [{ key: 'voxel', name: 'Voxel smithy', create: createSmithy, voxel: true }],
+  barracks: [{ key: 'voxel', name: 'Voxel barracks', create: createVoxelBarracks, voxel: true }],
+  healer: [{ key: 'voxel', name: 'Voxel chapel', create: createChapel, voxel: true }],
+  townCenter: [{ key: 'voxel', name: 'Voxel town hall', create: createTownHall, voxel: true }],
+  lumberCamp: [{ key: 'voxel', name: 'Voxel lumber camp', create: createVoxelLumber, voxel: true }],
+  miningCamp: [{ key: 'voxel', name: 'Voxel mining camp', create: createVoxelMining, voxel: true }],
+  market: [{ key: 'voxel', name: 'Voxel market', create: createVoxelMarket, voxel: true }],
+  stable: [{ key: 'voxel', name: 'Voxel stable', create: createVoxelStable, voxel: true }],
+  workshop: [{ key: 'voxel', name: 'Voxel siege workshop', create: createVoxelWorkshop, voxel: true }],
+  fortress: [{ key: 'voxel', name: 'Voxel fortress', create: createVoxelFortress, voxel: true }],
+  mine: [{ key: 'voxel', name: 'Voxel mine', create: createVoxelMine, voxel: true }],
+  dock: [{ key: 'voxel', name: 'Voxel dock', create: createVoxelDock, voxel: true }],
+  cottonFarm: [{ key: 'voxel', name: 'Voxel cotton farm', create: createVoxelCottonFarm, voxel: true }],
 };
 const PICKED = 'empireDesigns';
 const picked = (() => { try { return JSON.parse(localStorage.getItem(PICKED)) ?? {}; } catch { return {}; } })();
@@ -3419,10 +3295,7 @@ function placeBuilding(type, x, z, gate, owner = me, look) {
     const wall = buildings.find(b => b.type === 'wall' && b.owner === owner && b.x === x && b.z === z);
     if (wall) removeBuilding(wall);
   }
-  const create = { barracks: createBarracks, dock: createDock, wall: createWall, gate: createGate, townCenter: createTownCenter,
-    lumberCamp: createLumberCamp, miningCamp: createMiningCamp, mine: createMine, market: createMarket, bridge: createBridge,
-    stable: createStable, workshop: createWorkshop, blacksmith: createBlacksmith, tower: createTower, healer: createHealer,
-    cottonFarm: createCottonFarm, fortress: createFortress };
+  const create = { wall: createWall, gate: createGate, bridge: createBridge };
   const design = designOf(type, look ?? '');
   const { group, blades, door, heads, leaves, cart } = (design?.create ?? create[type])(x, z, owner);
   const half = BUILDINGS[type].size / 2;
@@ -3548,7 +3421,7 @@ function canPlace(type, x, z, owner = me) {
 const units = [];
 
 // A dark strip with a coloured one on top: shown while something is hurt or selected
-const BAR_HEIGHT = 0.2;
+const BAR_HEIGHT = 0.13;
 function createHealthBar(height) {
   const bar = new THREE.Group();
   const strip = (color, order) => {
@@ -3569,7 +3442,7 @@ function createHealthBar(height) {
 function setBar(bar, fraction, width = bar.width) {
   bar.width = width;
   const left = THREE.MathUtils.clamp(fraction, 0.001, 1);
-  bar.back.scale.set(width + 0.12, BAR_HEIGHT + 0.1, 1);
+  bar.back.scale.set(width + 0.08, BAR_HEIGHT + 0.07, 1);
   bar.fill.scale.set(width * left, BAR_HEIGHT, 1);
   bar.fill.center.set(0.5 / left, 0.5);
   bar.fill.material.color.set(left > 0.6 ? 0x4cd137 : left > 0.3 ? 0xf5c518 : 0xff3b30);
@@ -3577,8 +3450,9 @@ function setBar(bar, fraction, width = bar.width) {
 
 function updateHealthBars() {
   for (const v of [...units, ...bears]) {
-    v.healthBar.visible = v.hp < v.maxHp || Boolean(v.selected);
-    if (v.healthBar.visible) setBar(v.healthBar, v.hp / v.maxHp, Math.max(1.1, v.radius * 2));
+    // only the ones you picked, or that were hit a moment ago: a whole battle of bars hides the battle
+    v.healthBar.visible = Boolean(v.selected) || (v.hp < v.maxHp && performance.now() - (v.hurtAt ?? -1e9) < 4000);
+    if (v.healthBar.visible) setBar(v.healthBar, v.hp / v.maxHp, Math.max(0.8, v.radius * 1.7));
   }
   for (const b of buildings) {
     if (b.hp < b.maxHp || b === activeBuilding) showHealth(b);
@@ -4133,7 +4007,9 @@ function createRam(x, z) {
 // ---------- Blasts ----------
 // A cannon ball marks the ground it hurt: a ring at the edge of the blast, a flash and a scorch
 const blasts = [];
-const FLASH_TIME = 0.35, RING_TIME = 0.9, SCORCH_TIME = 5;
+const FIRE_TIME = 0.45, WAVE_TIME = 0.35, SCORCH_TIME = 5;
+const FIRE_SHAPE = new THREE.BoxGeometry(1, 1, 1), SCORCH_SHAPE = new THREE.PlaneGeometry(1, 1), WAVE_SHAPE = new THREE.RingGeometry(0.88, 1, 40);
+const DEBRIS_COLOURS = [0x4a3524, 0x5b4630, 0x2c2420, 0xff8a2a, 0x7a6a50];
 
 function flat(geometry, color, opacity, height) {
   const mesh = new THREE.Mesh(geometry,
@@ -4144,17 +4020,41 @@ function flat(geometry, color, opacity, height) {
   return mesh;
 }
 
+// A ball hits: a fireball, a quick shock ring, flung lumps of earth, smoke, and ragged scorch marks that fade
 function blast(x, z, radius) {
   if (!watched(x, z)) return;
-  const marks = {
-    scorch: flat(new THREE.CircleGeometry(radius, 40), 0x1b1410, 0.4, 0.07),
-    flash: flat(new THREE.CircleGeometry(radius, 40), 0xffc23d, 0.7, 0.1),
-    ring: flat(new THREE.RingGeometry(radius - 0.2, radius, 48), 0xff5a1f, 1, 0.13),
-  };
-  for (const mesh of Object.values(marks)) mesh.position.set(x, heightAt(x, z) + mesh.position.y, z);
-  blasts.push({ ...marks, age: 0 });
-  puff(x, heightAt(x, z) + 0.5, z, 14, 0x8a7a62);
-  puff(x, heightAt(x, z) + 1, z, 8, 0xff8a2a);
+  const ground = heightAt(x, z);
+  const fire = new THREE.Mesh(FIRE_SHAPE, new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.9, depthWrite: false }));
+  fire.position.set(x, ground + 0.3, z);
+  scene.add(fire);
+  const wave = flat(WAVE_SHAPE, 0xffd9a0, 0.6, 0.12);
+  wave.position.set(x, ground + 0.12, z);
+  wave.scale.setScalar(radius * 0.3);
+  const scorch = [];
+  for (let i = 0; i < 9; i++) {
+    const angle = Math.random() * Math.PI * 2, far = Math.sqrt(Math.random()) * radius * 0.85, size = 0.5 + Math.random() * 0.8;
+    const patch = flat(SCORCH_SHAPE, 0x1b1410, 0.45, 0.07);
+    const px = x + Math.cos(angle) * far, pz = z + Math.sin(angle) * far;
+    patch.position.set(px, heightAt(px, pz) + 0.07 + i * 0.002, pz);
+    patch.rotation.z = Math.random() * Math.PI;
+    patch.scale.set(size, size, 1);
+    scorch.push(patch);
+  }
+  const debris = [];
+  for (let i = 0; i < 14; i++) {
+    const size = 0.14 + Math.random() * 0.2;
+    const mesh = new THREE.Mesh(FIRE_SHAPE, new THREE.MeshBasicMaterial({ color: DEBRIS_COLOURS[i % DEBRIS_COLOURS.length] }));
+    mesh.scale.setScalar(size);
+    mesh.position.set(x, ground + 0.3, z);
+    scene.add(mesh);
+    const angle = Math.random() * Math.PI * 2, power = (0.4 + Math.random() * 0.6) * radius * 2.2;
+    debris.push({ mesh, vx: Math.cos(angle) * power, vy: 5 + Math.random() * 5, vz: Math.sin(angle) * power, spin: Math.random() * 10 });
+  }
+  blasts.push({ fire, wave, scorch, debris, age: 0, radius, ground });
+  playSound('boom', x, z);
+  puff(x, ground + 0.5, z, 10, 0x6f6458);
+  puff(x, ground + 1.2, z, 8, 0x3a332c);
+  puff(x, ground + 0.4, z, 6, 0xff8a2a);
 }
 
 // While a cannon of yours is selected, a circle shows what its next shot will catch
@@ -4164,16 +4064,32 @@ function updateBlasts(dt) {
   for (let i = blasts.length - 1; i >= 0; i--) {
     const b = blasts[i];
     b.age += dt;
-    const grow = Math.min(1, 0.35 + b.age / 0.15);
-    b.flash.scale.setScalar(grow);
-    b.ring.scale.setScalar(grow);
-    b.flash.material.opacity = 0.7 * Math.max(0, 1 - b.age / FLASH_TIME);
-    b.ring.material.opacity = Math.max(0, 1 - (b.age / RING_TIME) ** 3);
-    b.scorch.material.opacity = 0.4 * Math.max(0, 1 - b.age / SCORCH_TIME);
+    const heat = Math.min(1, b.age / FIRE_TIME);
+    const size = b.radius * 0.85 * Math.min(1, 0.2 + b.age / 0.1) * (1 - heat * 0.4);
+    b.fire.scale.setScalar(size);
+    b.fire.position.y = b.ground + size * 0.5;
+    b.fire.rotation.y = b.age * 3;
+    b.fire.material.color.setHex(heat < 0.35 ? 0xffe08a : 0xff6a1f);
+    b.fire.material.opacity = 0.8 * Math.max(0, 1 - heat ** 2);
+    b.fire.visible = heat < 1;
+    const sweep = Math.min(1, b.age / WAVE_TIME);
+    b.wave.scale.setScalar(b.radius * (0.3 + 0.75 * sweep));
+    b.wave.material.opacity = 0.6 * Math.max(0, 1 - sweep);
+    b.wave.visible = sweep < 1;
+    for (const patch of b.scorch) patch.material.opacity = 0.45 * Math.max(0, 1 - b.age / SCORCH_TIME);
+    for (const d of b.debris) {
+      if (!d.mesh.visible) continue;
+      d.vy -= 16 * dt;
+      d.mesh.position.x += d.vx * dt;
+      d.mesh.position.y += d.vy * dt;
+      d.mesh.position.z += d.vz * dt;
+      d.mesh.rotation.x += d.spin * dt;
+      d.mesh.rotation.z += d.spin * dt;
+      if (d.vy < 0 && d.mesh.position.y <= heightAt(d.mesh.position.x, d.mesh.position.z) + 0.05) d.mesh.visible = false;
+    }
     if (b.age < SCORCH_TIME) continue;
-    for (const mesh of [b.flash, b.ring, b.scorch]) {
+    for (const mesh of [b.fire, b.wave, ...b.scorch, ...b.debris.map(d => d.mesh)]) {
       scene.remove(mesh);
-      mesh.geometry.dispose();
       mesh.material.dispose();
     }
     blasts.splice(i, 1);
@@ -4195,9 +4111,32 @@ const arrows = [];
 const ARROW_SPEED = 22;
 const shots = [];               // arrows fired since the last message to friends
 
+// How steady each shooter's aim is; it drops with distance and against a target on the move
+const ACCURACY = { archer: 0.95, horseArcher: 0.8, musketeer: 0.95, warboat: 0.8 };
+const BLOCK_CHANCE = 0.6;      // an enemy standing in the line of fire often takes the arrow instead
+
 function shoot(attacker, victim, offset = 0) {
   const heavy = Boolean(attacker.splash) || attacker.type === 'culverin';
-  const mesh = heavy ? box(0.45, 0.45, 0.45, 0x15161a)
+  let miss = false;
+  if (!guest && attacker.owner && !heavy && !victim.half) {             // the host decides; friends only watch
+    const from = attacker.group.position, to = victim.group.position;
+    const dx = to.x - from.x, dz = to.z - from.z, length = Math.hypot(dx, dz) || 1;
+    let along = length;
+    if (Math.random() < BLOCK_CHANCE) {
+      for (const u of units) {
+        if (u === victim || u.water || !isEnemy(attacker, u)) continue;
+        const px = u.group.position.x - from.x, pz = u.group.position.z - from.z;
+        const t = (px * dx + pz * dz) / length;
+        if (t < 1.5 || t >= along - 0.3) continue;
+        if (Math.abs(px * dz - pz * dx) / length < u.radius * 0.9) [victim, along] = [u, t];
+      }
+    }
+    const aim = victim.group.position;
+    const far = Math.hypot(aim.x - from.x, aim.z - from.z) / (attacker.range ?? 10);
+    const chance = Math.min(0.95, Math.max(0.3, (ACCURACY[attacker.type] ?? 0.9) - 0.3 * far - (victim.path?.length ? 0.1 : 0)));
+    miss = Math.random() > chance;
+  }
+  const mesh = heavy ? (attacker.splash ? box(0.4, 0.4, 0.4, 0x15161a) : box(0.2, 0.2, 0.2, 0x15161a))
     : attacker.fire ? box(0.18, 0.18, 0.8, 0xff7a1a) : box(0.08, 0.08, 0.7, 0xf5e6b8);
   mesh.position.copy(attacker.group.position).setY(attacker.group.position.y + (attacker.muzzle ?? 1));
   mesh.position.x += offset;
@@ -4206,7 +4145,14 @@ function shoot(attacker, victim, offset = 0) {
     const { x, y, z } = attacker.group.position;
     shots.push([x, y, z, attacker.muzzle ?? 1, offset, attacker.splash ?? 0, attacker.type ?? '', attacker.fire ? 1 : 0, victim.id]);
   }
-  arrows.push({ mesh, attacker, victim, speed: heavy ? 16 : ARROW_SPEED, spot: victim.group.position.clone() });
+  const spot = victim.group.position.clone();
+  if (miss) {                                              // it flies past, a little to one side and beyond
+    const from = attacker.group.position, dx = spot.x - from.x, dz = spot.z - from.z, length = Math.hypot(dx, dz) || 1;
+    const beyond = 0.5 + Math.random() * 1.5, aside = (Math.random() < 0.5 ? -1 : 1) * (0.8 + Math.random() * 0.9);
+    spot.x += dx / length * beyond - dz / length * aside;
+    spot.z += dz / length * beyond + dx / length * aside;
+  }
+  arrows.push({ mesh, attacker, victim, miss, speed: attacker.splash ? 16 : heavy ? 32 : ARROW_SPEED, spot });
 }
 
 // A cannon ball hurts every bear near where it lands
@@ -4221,21 +4167,32 @@ function land(attacker, victim, centre = victim.group.position) {
 
 function updateArrows(dt) {
   for (let i = arrows.length - 1; i >= 0; i--) {
-    const { mesh, attacker, victim, speed, spot } = arrows[i];
+    const { mesh, attacker, victim, speed, spot, miss } = arrows[i];
     const living = victim.hp > 0 && alive(victim);
-    if (living) spot.copy(victim.group.position);
+    if (living && !miss) spot.copy(victim.group.position);
     const aimAt = spot.clone().setY(spot.y + 0.8);
     const step = speed * dt;
     mesh.lookAt(aimAt);
-    // a cannon ball carries on to where its target was; an arrow with no target is dropped
-    if ((living || attacker.splash) && mesh.position.distanceTo(aimAt) > step) {
+    // a shot whose target has died carries on to where it stood, rather than vanishing in mid air
+    if (mesh.position.distanceTo(aimAt) > step) {
       mesh.position.add(aimAt.sub(mesh.position).setLength(step));
       continue;
     }
     scene.remove(mesh);
     arrows.splice(i, 1);
+    if (miss) {
+      puff(spot.x, heightAt(spot.x, spot.z) + 0.2, spot.z, 2, 0x8a7a62);        // it sticks in the ground
+      continue;
+    }
     if (attacker.splash) blast(spot.x, spot.z, attacker.splash);
     if (living || attacker.splash) land(attacker, victim, spot);
+    else {                                                                     // the target fell on the way: it hits the ground, or whoever stepped in
+      puff(spot.x, heightAt(spot.x, spot.z) + 0.2, spot.z, attacker.type === 'culverin' ? 4 : 2, 0x8a7a62);
+      if (attacker.type === 'culverin' && !guest) {
+        const near = units.find(u => isEnemy(attacker, u) && u.hp > 0 && Math.hypot(u.group.position.x - spot.x, u.group.position.z - spot.z) < 1);
+        if (near) land(attacker, near, spot);
+      }
+    }
   }
 }
 
@@ -5593,6 +5550,7 @@ function paintGround(box = heartBox(), canvas = groundCanvas, texture = groundTe
 
 // Tufts, flowers, pebbles and shrubs. Only for looks: people walk over them.
 const scenery = [];
+const SCENERY_TILE = 24;        // small squares, so a camera only draws the tufts it can see
 let sown = null;                  // the area being scattered over
 function boxGeometry(boxes) {
   const position = [], normal = [], color = [];
@@ -5627,7 +5585,7 @@ function scatter(thickness, salt, boxes, tints, fits, place) {
   }
   const tiles = new Map();
   for (const spot of spots) {
-    const tile = `${Math.floor(spot.x / 48)} ${Math.floor(spot.z / 48)}`;
+    const tile = `${Math.floor(spot.x / SCENERY_TILE)} ${Math.floor(spot.z / SCENERY_TILE)}`;
     if (!tiles.has(tile)) tiles.set(tile, []);
     tiles.get(tile).push(spot);
   }
@@ -5640,7 +5598,7 @@ function scatter(thickness, salt, boxes, tints, fits, place) {
     mesh.computeBoundingSphere();
     mesh.userData.noShadow = true;
     scene.add(mesh);
-    scenery.push({ mesh, spots: near });
+    scenery.push({ mesh, spots: near, salt });
   }
 }
 
@@ -6605,6 +6563,7 @@ function walkTo(v, goal) {
   }
   v.best = Infinity;
   v.stuck = 0;
+  v.formGroup = null;
 }
 
 function selectedUnits() {
@@ -6615,32 +6574,117 @@ function selectedVillagers() {
   return selectedUnits().filter(v => v.type === 'villager');
 }
 
+// An army marches as one block facing the way it goes. Rows by kind, front to back: knights and horsemen, swordsmen,
+// horse archers, musketeers, archers, then guns. It first forms up where it stands, then walks at the pace of its
+// slowest fighter, so everyone arrives together. Villagers, the discoverer and boats just follow behind.
+const FORMATION_WIDTH = 10;
+const formations = [];
+
+function formationClass(v) {
+  if (v.siege || v.splash || v.type === 'culverin') return 5;
+  if (v.type === 'horseArcher') return 2;
+  if (v.type === 'musketeer') return 3;
+  if (v.range) return 4;
+  return v.mount ? 0 : 1;
+}
+
+const inFormation = v => !v.water && v.type !== 'villager' && v.type !== 'discoverer' && Boolean(v.damage || v.siege || v.splash);
+
+// Each fighter's place as {lat: across the block, fwd: along the way it faces}, the block centred on 0
+function formationSlots(list, side) {
+  const kinds = [[], [], [], [], [], []];
+  for (const v of list) kinds[formationClass(v)].push(v);
+  const rows = [];
+  for (const kind of kinds) {
+    if (!kind.length) continue;
+    const count = Math.ceil(kind.length / FORMATION_WIDTH), per = Math.ceil(kind.length / count);
+    for (let i = 0; i < count; i++) rows.push(kind.slice(i * per, (i + 1) * per));
+  }
+  let depth = 0, before = 0;
+  const placed = rows.map((row, r) => {
+    const gap = Math.max(1, ...row.map(v => v.radius * 2 + 0.3));
+    if (r) depth += Math.max(gap, before);
+    before = gap;
+    return { row: [...row].sort((a, b) => side(a) - side(b)), gap, depth };      // nobody crosses over
+  });
+  const slots = new Map();
+  for (const { row, gap, depth: at } of placed) {
+    row.forEach((v, c) => slots.set(v, { lat: (c - (row.length - 1) / 2) * gap, fwd: depth / 2 - at }));
+  }
+  return { slots, depth };
+}
+
 function moveUnits(selected, target) {
   if (!selected.length) return;
-
-  const cols = Math.ceil(Math.sqrt(selected.length));
-  const rows = Math.ceil(selected.length / cols);
   const limit = MAP_SIZE / 2 - 1;
-  // Horses and cannons need more room than people
-  const spacing = Math.max(1.2, ...selected.map(v => v.radius * 2 + 0.3));
+  const n = selected.length;
+  let cx = 0, cz = 0;
+  for (const v of selected) { cx += v.group.position.x / n; cz += v.group.position.z / n; }
+  let dx = target.x - cx, dz = target.z - cz;
+  const len = Math.hypot(dx, dz);
+  [dx, dz] = len > 1 ? [dx / len, dz / len] : [0, 1];
+  const px = -dz, pz = dx;                                          // across the line
+  const side = v => (v.group.position.x - cx) * px + (v.group.position.z - cz) * pz;
+  const fighters = selected.filter(inFormation);
+  const { slots, depth } = formationSlots(fighters, side);
+  const pace = fighters.length > 1 ? Math.min(...fighters.map(v => v.speed)) : null;
+  const formUp = fighters.length > 1 && len > 12;
+  const group = formUp ? { units: [], finals: new Map(), age: 0, pace, dx, dz } : null;
+  const place = (x, z, slot) => new THREE.Vector2(x + px * slot.lat + dx * slot.fwd, z + pz * slot.lat + dz * slot.fwd).clampScalar(-limit, limit);
+  let follower = 0;
 
-  selected.forEach((v, i) => {
+  for (const v of selected) {
     v.board = v.unload = v.farm = null;
     v.belled = false;
     v.job = null;
     v.queue = [];
     v.gather = null;
     v.target = null;
-    walkTo(v, new THREE.Vector2(
-      target.x + (i % cols - (cols - 1) / 2) * spacing,
-      target.z + (Math.floor(i / cols) - (rows - 1) / 2) * spacing
-    ).clampScalar(-limit, limit));
-  });
+    v.groupSpeed = null;
+    const slot = slots.get(v);
+    if (!slot) {                                                    // followers wait in a bunch behind the block
+      const i = follower++, behind = { lat: ((i % 6) - 2.5) * 1.2, fwd: -(depth / 2 + 2.5 + Math.floor(i / 6) * 1.2) };
+      v.formDest = null;
+      walkTo(v, place(target.x, target.z, behind));
+      continue;
+    }
+    const final = place(target.x, target.z, slot);
+    v.formDest = final;
+    if (!formUp) {
+      v.groupSpeed = pace && v.speed > pace ? pace : null;
+      walkTo(v, final);
+      continue;
+    }
+    walkTo(v, place(cx, cz, slot));                                 // first step into place where it stands
+    v.formGroup = group;
+    group.units.push(v);
+    group.finals.set(v, final);
+  }
+  if (group) formations.push(group);
 
   if (selected[0].owner !== me) return;
   marker.position.set(target.x, heightAt(target.x, target.z) + 0.06, target.z);
   marker.visible = true;
   markerTime = 0.8;
+}
+
+// A block that has formed up sets off together; any new order for a unit takes it out of the block
+function updateFormations(dt) {
+  for (let i = formations.length - 1; i >= 0; i--) {
+    const g = formations[i];
+    g.age += dt;
+    const members = g.units.filter(u => u.formGroup === g && u.hp > 0 && units.includes(u));
+    const ready = g.age > 6 || members.every(u => !u.path.length);
+    if (!ready) continue;
+    for (const u of members) {
+      walkTo(u, g.finals.get(u).clone());                           // walkTo frees the unit from the block
+      u.groupSpeed = g.pace && u.speed > g.pace ? g.pace : null;
+    }
+    formations.splice(i, 1);
+  }
+  for (const g of formations) {                                     // while waiting, face the way the block will go
+    for (const u of g.units) if (u.formGroup === g && !u.path.length) u.group.rotation.y = Math.atan2(g.dx, g.dz);
+  }
 }
 
 // Send units to free spots around a construction site
@@ -7228,6 +7272,7 @@ function fall(v) {
     if (kind === 'RingGeometry' || kind === 'CircleGeometry') piece.visible = false;
   }
   scene.add(v.group);
+  playSound('death', v.group.position.x, v.group.position.z);
   corpses.push({ v, age: 0, y: v.group.position.y });
 }
 
@@ -7251,12 +7296,34 @@ function updateCorpses(dt) {
 }
 
 // Each screen works this out from how things move, so it looks the same for friends.
+// A white glint over a unit for a moment after it is hit
+function flashUnit(v, dt) {
+  if (!v.glint) {
+    const size = { x: v.radius * 1.7, y: v.mount ? 2.1 : v.siege || v.splash ? 1.3 : 1.5, z: v.radius * 1.7 };
+    v.glint = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+    v.glint.position.set(0, size.y * 0.5, 0);
+    v.glint.raycast = () => {};
+    v.group.add(v.glint);
+  }
+  v.flash = Math.max(0, v.flash - dt);
+  v.glint.material.opacity = v.flash / 0.14 * 0.55;
+  v.glint.visible = v.flash > 0;
+}
+
 function updateAnimations(dt) {
   updateCorpses(dt);
+  updateCrowd(dt);
   for (const v of [...units, ...bears]) {
     const pos = v.group.position;
-    if (v.hp < (v.shownHp ?? v.hp)) puff(pos.x, pos.y + 1.1, pos.z, 3, 0xfff0b8);        // a hit
+    if (v.hp < (v.shownHp ?? v.hp)) {                                                       // a hit
+      puff(pos.x, pos.y + 1.1, pos.z, 3, 0xfff0b8);
+      v.flash = 0.14;
+      v.hurtAt = performance.now();
+      if (v.group.visible) playSound(hitSound(v), pos.x, pos.z);
+    }
     v.shownHp = v.hp;
+    if (v.flash > 0) flashUnit(v, dt);
     if (v.water) continue;
     if ((v.swings ?? 0) !== (v.shownSwings ?? 0)) {
       v.shownSwings = v.swings;
@@ -7276,6 +7343,10 @@ function updateAnimations(dt) {
     else if (v.paws) v.paws.forEach((leg, i) => { leg.rotation.x = swing * (i % 3 === 0 ? 0.5 : -0.5); });
     if (v.wheels && walking) for (const wheel of v.wheels) wheel.rotation.x += moved / wheel.radius;
     poseStrike(v, v.act == null ? null : v.act / SWING_TIME);
+    if (v.lodOn) {                                    // the frozen mesh still bobs when walking and lunges when it strikes
+      const lunge = v.act == null ? 0 : Math.sin(Math.min(1, v.act / SWING_TIME) * Math.PI) * 0.3;
+      v.lod.position.set(0, Math.abs(Math.sin(v.stride ?? 0)) * 0.07 * v.pace, lunge);
+    }
   }
 }
 
@@ -7387,6 +7458,8 @@ function updateStats() {
       `Health: ${health(selected)}`,
       v.siege ? `Against buildings: ${v.siege}` : `Attack: ${v.damage}${v.vsCannon ? ` (x${v.vsCannon} on cannons)` : ''}`,
       `Range: ${v.range ?? 'melee'}`,
+      ...(v.damage && !v.water && !v.siege && v.owner === me ? [`Stance: ${STANCES[v.stance ?? 'aggressive']} (E to change)`] : []),
+      `Armor: ${armorOf(v.type, 'melee')} melee, ${armorOf(v.type, 'pierce')} pierce`,
       ...(onHigh(v) ? ['High ground: hits 25% harder downhill, sees farther'] : []),
       ...(v.splash ? ['Hits: everything in a circle'] : v.type === 'culverin' ? ['Hits: one target'] : []),
       `Speed: ${v.speed}`,
@@ -7835,7 +7908,7 @@ function strengthen(unit, key) {
     unit.maxHp += extra;
     unit.hp += extra;
   }
-  if (upgrade.stat === 'speed') unit.speed += 2.5;
+  if (upgrade.stat === 'speed') unit.speed = Math.round(unit.speed * 1.3 * 10) / 10;
   if (upgrade.stat === 'siege') unit.siege = Math.round(unit.siege * UPGRADE);
   if (unit.group.userData.baked) unit.group.remove(unit.group.userData.baked);
   LOOKS[key](unit);
@@ -7881,7 +7954,7 @@ const BUILDING_LOOKS = {
       [0.14, 1.1, 1.1, 0x5c3d22, 1.45, 0.9, -0.2], [0.18, 0.5, 0.5, 0xf2c230, 1.47, 0.9, -0.2],
       ...[[1.2, 0.38, 1.3], [1.2, 0.83, 1.3], [-1.2, 0.83, 1.3], [-1.35, 0.38, -1.5]].flatMap(([x, y, z]) =>
         [[0.6, 0.45, 0.5, 0xf1efe4, x, y, z], [0.62, 0.1, 0.52, 0x8a5a2b, x, y, z]]),
-      ...COTTON_PLANTS.map(([x, z]) => [0.2, 0.2, 0.2, 0xffffff, x + 0.16, 0.86, z]),
+      ...COTTON_PLANTS.filter((_, i) => i % 3 === 0).map(([x, z]) => [0.2, 0.2, 0.2, 0xffffff, x + 0.16, 0.86, z]),
     ],
   },
   tower: {
@@ -8082,11 +8155,7 @@ function addMenuPictures() {
     return model;
   };
   const models = {
-    barracks: createBarracks, lumberCamp: createLumberCamp,
-    miningCamp: createMiningCamp, mine: createMine, market: createMarket, stable: createStable, workshop: createWorkshop,
-    blacksmith: createBlacksmith, tower: createTower, healer: createHealer, townCenter: createTownCenter,
-    cottonFarm: createCottonFarm, fortress: createFortress,
-    dock: () => createDock(riverX(0) - 6, 0), bridge: () => createBridge(riverX(0), 0),
+    bridge: () => createBridge(riverX(0), 0),
     wall: () => barrier('wall'),
   };
 
@@ -8164,15 +8233,7 @@ function addMenuPictures() {
       });
       return snap(all);
     },
-    advance: () => {       // a plain copy: clone() cannot copy the links back to the building
-      const copy = new THREE.Group();
-      for (const part of createTownCenter().group.children) {
-        const mesh = new THREE.Mesh(part.geometry, part.material);
-        mesh.position.copy(part.position);
-        copy.add(mesh);
-      }
-      return snap(copy);
-    },
+    advance: () => snap(createTownHall().group),
     stoneWall: () => withUpgrades(['stoneWall'], () => snap(barrier('wall').group)),
     drawbridge: () => snap(createDrawbridge(8).group),
     post: () => snap(fromBoxes([[3.2, 0.3, 2.4, 0x8d8a80, 0, 0.15, 0], [2.8, 1.5, 1.8, 0xd8c39a, 0, 1.05, -0.1],
@@ -8551,7 +8612,7 @@ const COMMANDS = {
       moveUnits(chosen, hit);
       for (const u of chosen) {
         if (u.type === 'villager' || !(u.damage || u.siege)) continue;
-        u.march = u.path.at(-1)?.clone() ?? new THREE.Vector2(hit.x, hit.z);
+        u.march = (u.formDest ?? u.path.at(-1))?.clone() ?? new THREE.Vector2(hit.x, hit.z);
         u.marchTries = 0;
       }
     } else if (hit) {
@@ -8561,6 +8622,11 @@ const COMMANDS = {
       ferries.forEach(boat => unloadOrder(boat, hit));
       moveUnits(chosen.filter(u => !ferries.includes(u)), hit);
     }
+  },
+
+  stance(player, c) {
+    if (!Object.hasOwn(STANCES, c.value)) return;
+    for (const u of unitsOf(player, c.units)) if (u.damage && !u.water && !u.siege) u.stance = c.value;
   },
 
   rally(player, c) {
@@ -8979,6 +9045,21 @@ addEventListener('keydown', e => {
     e.preventDefault();
     issue({ type: 'bell' });
   }
+  if (e.code === 'Quote') {
+    soundOn = !soundOn;
+    try { localStorage.setItem('empireSound', soundOn ? 'on' : 'off'); } catch { /* private windows */ }
+    showMessage(`Sound ${soundOn ? 'on' : 'off'}`);
+  }
+  if (e.code === 'KeyE') {                    // the next stance for the selected soldiers
+    const army = selectedUnits().filter(u => u.owner === me && u.damage && !u.water && !u.siege);
+    if (army.length) {
+      const names = Object.keys(STANCES);
+      const value = names[(names.indexOf(army[0].stance ?? 'aggressive') + 1) % names.length];
+      issue({ type: 'stance', units: army.map(u => u.id), value });
+      for (const u of army) u.stance = value;
+      showMessage(`Stance: ${STANCES[value]}`);
+    }
+  }
   if (e.code === 'Escape') {
     if (placing) cancelPlacing();
     else selectOnly([]);
@@ -9225,7 +9306,15 @@ function damage(victim, attacker) {
   const downhill = heightAt(from.x, from.z) - heightAt(at.x, at.z) > 0.8 ? HIGH_BONUS : 1;
   if (victim.half) return damageBuilding(victim, (attacker.siege ?? attacker.damage * (BUILDING_BITE[attacker.type] ?? 0.25)) * downhill);
   const bonus = victim.type === 'cannon' || victim.type === 'culverin' ? attacker.vsCannon ?? 1 : 1;
-  victim.hp -= attacker.damage * downhill * bonus * (COUNTERS[attacker.type]?.includes(victim.type) ? COUNTER_BONUS : 1);
+  const hit = attacker.damage * downhill * bonus * (COUNTERS[attacker.type]?.includes(victim.type) ? COUNTER_BONUS : 1);
+  victim.hp -= Math.max(1, hit - armorOf(victim.type, attackKind(attacker.type)));
+  if (!attacker.half && attacker.group) {                // a shove away from whatever hit it; a kill sends it flying
+    const here = victim.group.position, there = attacker.group.position;
+    const away = Math.hypot(here.x - there.x, here.z - there.z) || 1;
+    const shove = (victim.hp <= 0 ? 0.6 : attackKind(attacker.type) === 'siege' ? 0.45 : 0.12) / (victim.radius > 0.7 ? 2 : 1);
+    here.x += (here.x - there.x) / away * shove;
+    here.z += (here.z - there.z) / away * shove;
+  }
 
   // Bears never start a fight; people defend themselves if they are not busy
   const provoked = victim.type === 'bear' ? !attacker.half
@@ -9257,9 +9346,19 @@ function die(victim) {
     if (other.target === victim) {
       other.target = null;
       other.path = [];
+      if (victim.type !== 'bear' && other.type !== 'bear') nextFoe(other);       // no stopping to look around
     }
   }
   updateStatus();
+}
+
+// A fighter whose target just fell goes straight for the closest enemy near it
+function nextFoe(v) {
+  if (v.type === 'villager' || !v.damage || v.board || v.unload || v.stance === 'hold') return;
+  const { x, z } = v.group.position;
+  const foe = nearestFoe(v, x, z, Math.max(9, (v.range ?? 0) + 1),
+    u => (v.range || !u.water) && (!fogged || teamSees(v.owner.team, u.group.position.x, u.group.position.z)));
+  if (foe) Object.assign(v, { target: foe, auto: true, repath: 0 });
 }
 
 // Idle fighters go for any enemy that comes close
@@ -9279,8 +9378,10 @@ function updateAggro(dt) {
     }
     if (v.path.length && !v.march) continue;
     const { x, y, z } = v.group.position;
+    if (!v.path.length) v.post = { x, z };                  // where it stands guard
     const seen = (px, pz) => !fogged || teamSees(v.owner.team, px, pz);
-    let foe = v.damage ? nearestFoe(v, x, z, Math.max(9, (v.range ?? 0) + 1),
+    const reach = v.stance === 'hold' ? (v.range ?? 1) + 1 : Math.max(9, (v.range ?? 0) + 1);
+    let foe = v.damage ? nearestFoe(v, x, z, reach,
       u => (v.range || !u.water) &&   // swords cannot reach boats or walls
         seen(u.group.position.x, u.group.position.z)) : null;
     if (!foe && v.march) {                                 // on the way somewhere to fight: buildings count too
@@ -9360,7 +9461,7 @@ function meleeSpot(v, target) {
     if (d >= nearest || !clear(x, z, 0, sideOf(v))) continue;
     const taken = others.some(o => {
       const [ox, oz] = o.fighting ? [o.group.position.x, o.group.position.z] : [o.claim.x, o.claim.y];
-      return Math.hypot(ox - x, oz - z) < (v.radius + o.radius) * 0.85;
+      return Math.hypot(ox - x, oz - z) < (v.radius + o.radius) * 0.75;
     });
     if (!taken) [best, nearest] = [new THREE.Vector2(x, z), d];
   }
@@ -9394,7 +9495,7 @@ function approach(v) {
   }
   let spot = meleeSpot(v, v.target);
   if (!spot && !half && v.type !== 'bear') {        // no room here: take someone else close by
-    const other = nearestFoe(v, from.x, from.z, 6, u => u !== v.target && !u.water && meleeSpot(v, u));
+    const other = nearestFoe(v, from.x, from.z, 9, u => u !== v.target && !u.water && meleeSpot(v, u));
     if (other) {
       v.target = other;
       spot = meleeSpot(v, other);
@@ -9450,11 +9551,17 @@ function updateCombat(dt) {
         v.windup = WINDUP;
         v.aim = v.target;
       }
+    } else if (v.auto && v.stance === 'hold') {
+      v.target = null;                      // it holds its ground: whoever is out of reach is not its business
+      v.path = [];
+    } else if (v.auto && v.stance === 'defensive' && v.post && Math.hypot(v.post.x - from.x, v.post.z - from.z) > STANCE_LEASH) {
+      v.target = null;                      // chased far enough: back to the post
+      walkTo(v, new THREE.Vector2(v.post.x, v.post.z));
     } else if ((v.type === 'bear' && distance > 20) || (v.auto && distance > 22)) {
       v.target = null;                      // lost interest
       v.path = [];
     } else if ((v.repath -= dt) <= 0) {
-      v.repath = 0.4;
+      v.repath = distance < 4 ? 0.12 : 0.4;          // close in, keep up with every step the foe takes
       approach(v);
     }
   }
@@ -9485,13 +9592,13 @@ function goAround(v, nx, nz, overlap) {
 function updateVillagers(dt) {
   const movers = [...units, ...bears];
   for (const v of movers) {
-    if (!v.path.length) continue;
+    if (!v.path.length) { v.groupSpeed = null; continue; }
     const pos = v.group.position;
     const next = v.path[0];
     const dx = next.x - pos.x, dz = next.y - pos.z;
     const dist = Math.hypot(dx, dz);
     // Bears stroll until something angers them
-    const step = (v.type === 'bear' && !v.target ? 1.5 : v.speed) * dt;
+    const step = (v.type === 'bear' && !v.target ? 1.5 : v.target ? v.speed : v.groupSpeed ?? v.speed) * dt;
 
     // Corners only need to be passed nearby, so a group does not fight over one point
     const passedCorner = v.path.length > 1 && dist < UNIT_RADIUS * 2.5 &&
@@ -9519,14 +9626,15 @@ function updateVillagers(dt) {
       const a = movers[i].group.position, b = movers[j].group.position;
       const dx = b.x - a.x, dz = b.z - a.z;
       const d = Math.hypot(dx, dz);
-      const overlap = movers[i].radius + movers[j].radius - d;
+      const overlap = (movers[i].radius + movers[j].radius) * 0.88 - d;       // a little overlap is fine, as in a crowd
       if (overlap <= 0) continue;
       if (movers[i].farm && movers[i].farm === movers[j].farm) continue;
       const nx = d ? dx / d : 1, nz = d ? dz / d : 0;
       const first = movers[i], second = movers[j];
       const firm = m => m.fighting || (m.working && !m.path.length);
       if (firm(first) === firm(second)) {
-        const give = overlap / 2 * (first.fighting ? Math.min(1, dt * 1.5) : 1);
+        const deep = d < (first.radius + second.radius) * 0.55;                        // nobody stands inside somebody else
+        const give = overlap / 2 * (deep ? 1 : first.fighting ? Math.min(1, dt * 1.5) : Math.min(1, dt * 12));      // otherwise a nudge, not a shove
         a.x -= nx * give; a.z -= nz * give;
         b.x += nx * give; b.z += nz * give;
         if (first.path.length && second.path.length && Math.cos(first.group.rotation.y - second.group.rotation.y) < 0) {
@@ -9820,7 +9928,7 @@ field('connect').addEventListener('click', () => joinOnline(field('joinName').va
 // ---------- Online ----------
 // The host's browser runs the only real game. It sends everyone the state of the world,
 // and friends send back the same commands a local player gives.
-const NET_VERSION = 26;                          // both sides must run the same copy of the game
+const NET_VERSION = 28;                          // both sides must run the same copy of the game
 const GAME_ID = 'empire-of-age-';
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';      // nothing that looks like something else
 const SEND_EVERY = 1 / 15;
@@ -10426,6 +10534,7 @@ function simulate(dt) {
   updateBoarding();
   updateGathering(dt);
   updateFarms(dt);
+  updateFormations(dt);
   updateVillagers(dt);
   updateStranded();
   updateBuildings(dt);
@@ -10742,6 +10851,197 @@ function updateGallery(dt) {
   }
 }
 
+// ---------- Combat lab ----------
+// Two armies of any troops, on flat ground, with the real fighting rules. Everything is the game's own code:
+// the armies are given the same orders a player gives.
+let lab = null;
+const LAB_UNITS = ['soldier', 'archer', 'horseman', 'horseArcher', 'knight', 'musketeer', 'cannon', 'culverin', 'ram'];
+const LAB_SIDES = ['Blue', 'Red'];
+
+function openLab() {
+  if (started) return;
+  buildWorld(160, false);
+  for (const item of [...nodes.splice(0), ...bears.splice(0)]) scene.remove(item.group);
+  removeSites();
+  paintGround();
+  scatterScenery();
+  fogged = false;
+  players.push(makePlayer('Blue', COLOURS[0][1], 1), makePlayer('Red', COLOURS[1][1], 2));
+  me = players[0];
+  started = true;
+  navGrids = {};
+  issue({ type: 'unlimited', on: true });
+  // a stretch of dry land well away from the river
+  const bank = [-1, 1].map(side => riverX(0) + side * 45).find(x => Math.abs(x) < 55) ?? 0;
+  lab = { centre: { x: bank, z: 0 }, gap: 24, speed: 1, count: 10, recipe: [{}, {}], stance: ['aggressive', 'aggressive'],
+    upgrades: [false, false], saveSpeed: false, charge: 'both', fighting: false, over: false, time: 0, begin: [0, 0], wait: 0 };
+  document.body.classList.add('lab');
+  field('lobby').hidden = true;
+  field('who').textContent = 'Blue';
+  selectOnly([]);
+  cameraFocus.set(lab.centre.x, 0, lab.centre.z);
+  cameraDistance = shownDistance = 50;
+  drawLab();
+}
+
+const labUnits = side => units.filter(u => u.owner === players[side]);
+
+function labLayout(list, side, back = 0) {
+  const sign = side ? 1 : -1, { centre, gap } = lab;
+  const spacing = Math.max(1.1, ...list.map(u => u.radius * 2 + 0.5));
+  const ordered = [...list].sort((a, b) => formationClass(a) - formationClass(b));         // same order as a marching army
+  const width = 12;
+  for (let r = 0; r * width < ordered.length; r++) {
+    const row = ordered.slice(r * width, (r + 1) * width);
+    row.forEach((u, c) => {
+      const x = centre.x + sign * (gap / 2 + back + r * spacing), z = centre.z + (c - (row.length - 1) / 2) * spacing;
+      Object.assign(u, { path: [], target: null, march: null });
+      u.group.position.set(x, heightAt(x, z), z);
+      u.group.rotation.y = sign > 0 ? -Math.PI / 2 : Math.PI / 2;
+    });
+  }
+}
+
+function labSpawn(side, type, n) {
+  const made = [];
+  for (let i = 0; i < n; i++) {
+    const unit = spawn(type, 0, 0, players[side]);
+    if (lab.stance[side] !== 'aggressive') unit.stance = lab.stance[side];
+    made.push(unit);
+  }
+  return made;
+}
+
+function labClear(side) {
+  for (const u of labUnits(side)) {
+    units.splice(units.indexOf(u), 1);
+    scene.remove(u.group);
+  }
+}
+
+// Put a side back as its list says: full health, in a line
+function labBuild(side) {
+  labClear(side);
+  const player = players[side];
+  player.upgrades.clear();
+  if (lab.upgrades[side]) for (const key in UPGRADES) if (UPGRADES[key].unit && UPGRADES[key].unit !== 'villager') player.upgrades.add(key);
+  const list = Object.entries(lab.recipe[side]).flatMap(([type, n]) => labSpawn(side, type, n));
+  labLayout(list, side);
+}
+
+function labReset() {
+  lab.fighting = lab.over = false;
+  lab.time = 0;
+  for (const arrow of arrows.splice(0)) scene.remove(arrow.mesh);
+  labBuild(0);
+  labBuild(1);
+  selectOnly([]);
+}
+
+function labAdd(side, type) {
+  lab.recipe[side][type] = (lab.recipe[side][type] ?? 0) + lab.count;
+  if (!lab.fighting) return labBuild(side);
+  labLayout(labSpawn(side, type, lab.count), side, 14);                  // reinforcements wait behind the line
+}
+
+function labFight() {
+  if (lab.fighting) return;
+  lab.fighting = true;
+  lab.begin = [labUnits(0).length, labUnits(1).length];
+  [0, 1].forEach(side => {
+    const mine = labUnits(side), foes = labUnits(1 - side);
+    if (!mine.length || !foes.length) return;
+    if (lab.charge === 'blue' && side === 1 || lab.charge === 'red' && side === 0) return;
+    const x = foes.reduce((sum, u) => sum + u.group.position.x, 0) / foes.length;
+    const z = foes.reduce((sum, u) => sum + u.group.position.z, 0) / foes.length;
+    execute(players[side], { type: 'order', march: true, units: mine.map(u => u.id), x, z });
+  });
+}
+
+function labStance(side, value) {
+  lab.stance[side] = value;
+  execute(players[side], { type: 'stance', units: labUnits(side).map(u => u.id), value });
+}
+
+function drawLab() {
+  const panel = field('lab');
+  panel.hidden = false;
+  panel.replaceChildren();
+  const make = (tag, text, parent = panel, click) => {
+    const item = document.createElement(tag);
+    if (text != null) item.textContent = text;
+    if (click) item.addEventListener('click', () => { click(item); item.blur?.(); });
+    parent.append(item);
+    return item;
+  };
+  const choose = (parent, label, options, value, change) => {
+    const holder = make('label', `${label} `, parent), select = make('select', null, holder);
+    for (const [v, name] of options) {
+      const option = make('option', name, select);
+      option.value = v;
+    }
+    select.value = String(value);
+    select.addEventListener('change', () => { change(select.value); select.blur(); });
+  };
+  make('h3', 'Combat test');
+  const top = make('div'); top.className = 'row';
+  make('button', 'Back to menu', top, () => location.reload());
+  make('button', 'Fight!', top, () => labFight()).className = 'go';
+  make('button', 'Reset', top, () => labReset());
+  const how = make('div'); how.className = 'row';
+  choose(how, 'Add', [1, 5, 10, 20, 30, 50].map(n => [n, `${n} at a time`]), lab.count, v => { lab.count = Number(v); });
+  choose(how, 'Speed', [[0, 'Paused'], [0.25, '0.25x'], [0.5, '0.5x'], [1, '1x'], [2, '2x'], [4, '4x']], lab.speed, v => { lab.speed = Number(v); });
+  const set = make('div'); set.className = 'row';
+  choose(set, 'Armies start', [[14, 'close'], [24, 'near'], [36, 'far'], [50, 'very far']], lab.gap, v => { lab.gap = Number(v); if (!lab.fighting) { labBuild(0); labBuild(1); } });
+  choose(set, 'Who charges', [['both', 'Both'], ['blue', 'Blue only'], ['red', 'Red only']], lab.charge, v => { lab.charge = v; });
+  const speedy = make('label', null, set), tick = make('input', null, speedy);
+  tick.type = 'checkbox';
+  tick.checked = lab.saveSpeed;
+  tick.addEventListener('change', () => { lab.saveSpeed = tick.checked; });
+  speedy.append(' Simpler look in big crowds (faster)');
+  const sides = make('div'); sides.className = 'sides';
+  LAB_SIDES.forEach((name, side) => {
+    const column = make('div', null, sides);
+    column.className = name.toLowerCase();
+    make('h4', name, column);
+    for (const type of LAB_UNITS) {
+      const button = make('button', null, column, () => { labAdd(side, type); drawLab(); });
+      button.append(make('span', TITLES[type]), make('span', lab.recipe[side][type] ?? ''));
+    }
+    make('button', 'Clear army', column, () => { lab.recipe[side] = {}; labClear(side); drawLab(); });
+    choose(column, 'Stance', Object.entries(STANCES), lab.stance[side], v => labStance(side, v));
+    const check = make('label', null, column), box = make('input', null, check);
+    box.type = 'checkbox';
+    box.checked = lab.upgrades[side];
+    box.addEventListener('change', () => { lab.upgrades[side] = box.checked; if (!lab.fighting) labBuild(side); });
+    check.append(' All upgrades');
+  });
+  const readout = make('div', null);
+  readout.className = 'readout';
+  readout.id = 'labReadout';
+  make('p', 'Click a troop to add it to that army. Drag a box round Blue units and right click to give your own orders (Ctrl or Alt right click is attack-move). Reset puts both armies back.', panel).className = 'note';
+}
+
+function updateLab(dt) {
+  if (!lab || (lab.wait -= dt) > 0) return;
+  lab.wait = 0.2;
+  const alive = [0, 1].map(labUnits);
+  if (lab.fighting && !lab.over && (!alive[0].length || !alive[1].length)) lab.over = true;
+  if (lab.fighting && !lab.over) lab.time += 0.2 * lab.speed;
+  const line = side => {
+    const list = alive[side], hp = list.reduce((sum, u) => sum + u.hp, 0), full = list.reduce((sum, u) => sum + u.maxHp, 0);
+    const types = {};
+    for (const u of list) types[u.type] = (types[u.type] ?? 0) + 1;
+    const lost = lab.fighting ? lab.begin[side] - list.length : 0;
+    return `${LAB_SIDES[side]}: ${list.length} left${lab.fighting ? `, ${lost} lost` : ''} · health ${Math.round(hp)} / ${Math.round(full)}\n   ` +
+      (Object.entries(types).map(([t, n]) => `${n} ${TITLES[t].toLowerCase()}`).join(', ') || 'nobody');
+  };
+  const verdict = lab.over ? (alive[0].length ? 'Blue wins' : alive[1].length ? 'Red wins' : 'Everybody fell') : lab.fighting ? 'Fighting' : 'Ready';
+  const box = field('labReadout');
+  if (box) box.textContent = `${verdict} · ${lab.time.toFixed(1)} s\n${line(0)}\n${line(1)}`;
+}
+
+field('openLab').addEventListener('click', openLab);
 field('openGallery').addEventListener('click', openGallery);
 field('leaveGallery').addEventListener('click', () => location.reload());
 field('useDesign').addEventListener('click', () => {
@@ -10752,7 +11052,12 @@ field('useDesign').addEventListener('click', () => {
 
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
-  frame(Math.min(clock.getDelta(), 0.05));
+  const step = Math.min(clock.getDelta(), 0.05);
+  if (lab && lab.speed !== 1) {                          // the combat lab can slow things down or speed them up
+    if (lab.speed === 0) { updateCamera(step); updatePointer(step); }
+    else for (let i = 0, n = Math.max(1, Math.ceil(step * lab.speed / 0.05)); i < n; i++) frame(step * lab.speed / n);
+  } else frame(step);
+  updateLab(step);
   updateLight();
   renderer.render(scene, camera);
   outlineHidden();
