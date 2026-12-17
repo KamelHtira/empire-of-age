@@ -243,6 +243,7 @@
   XP (from trading posts, ruins and relics) buys shipments at the town center. Relics wait in charted squares.<br>
   Trade wagons roll along the roads and pay gold passing your post; they cannot be stopped or attacked<br>
   Mine (;): build against a big mountain, then right click it with villagers to dig gold and metal<br>
+  Bridge (J): over a river, or between two cliffs (a rope bridge you build from the cliff top)<br>
   Gate: press E again while placing, or click it and press Z (1-3 wide)<br>
   Gate: click a wall (Shift+click adds up to 3), then Make gate<br>
   Right click a bear or an enemy: attack<br>
@@ -511,9 +512,9 @@ for (const key in UPGRADES) COSTS[key] = UPGRADES[key].cost;
 // The town center climbs through these; 'cost' and 'time' are for reaching that age
 const AGES = [
   { name: 'Village' },
-  { name: 'Town', cost: { food: 800 }, time: 10 },
-  { name: 'Castle', cost: { food: 1200, gold: 1000 }, time: 15 },
-  { name: 'Empire', cost: { food: 2000, gold: 1200 }, time: 20 },
+  { name: 'Town', cost: { food: 800 }, time: 130 },
+  { name: 'Castle', cost: { food: 1200, gold: 1000 }, time: 160 },
+  { name: 'Empire', cost: { food: 2000, gold: 1200 }, time: 190 },
 ];
 // Anything not listed is there from the start
 const AGE_OF = {
@@ -547,15 +548,51 @@ function tint(object, color, from) {
 
 // Many small boxes are slow to draw, so those that move together are drawn as one. The boxes
 // stay where they are, hidden: upgrades change them, and then they are baked again.
-function bakeOne(parent, loose) {
+// Units that look the same (type, team colour, hair, upgrades) end up with identical baked shapes. They
+// share one copy: the same numbers are kept once and counted, and freed when the last unit lets go.
+const sharedShapes = new Map();
+function shareShape(geometry) {
+  const a = geometry.attributes.position.array, c = geometry.attributes.color.array;
+  const bits = new Uint32Array(a.buffer, a.byteOffset, a.length), tint = new Uint32Array(c.buffer, c.byteOffset, c.length);
+  let h1 = 2166136261, h2 = 5381;
+  for (let i = 0; i < bits.length; i++) { h1 = Math.imul(h1 ^ bits[i], 16777619); h2 = (Math.imul(h2, 33) + bits[i]) | 0; }
+  for (let i = 0; i < tint.length; i++) { h1 = Math.imul(h1 ^ tint[i], 16777619); h2 = (Math.imul(h2, 33) + tint[i]) | 0; }
+  const key = `${a.length}:${c.length}:${geometry.index?.count ?? 0}:${h1 >>> 0}:${h2 >>> 0}`, found = sharedShapes.get(key);
+  if (found) {
+    const fa = found.geometry.attributes.position.array, fc = found.geometry.attributes.color.array;
+    let same = fa.length === a.length && fc.length === c.length;
+    for (let i = 0; same && i < a.length; i++) if (fa[i] !== a[i]) same = false;
+    for (let i = 0; same && i < c.length; i++) if (fc[i] !== c[i]) same = false;
+    if (same) {
+      found.users++;
+      geometry.dispose();
+      return found.geometry;
+    }
+    return geometry;                                    // a clash of keys: keep this one on its own
+  }
+  geometry.userData.shareKey = key;
+  sharedShapes.set(key, { geometry, users: 1 });
+  return geometry;
+}
+function freeShape(geometry) {
+  const entry = geometry.userData.shareKey && sharedShapes.get(geometry.userData.shareKey);
+  if (entry && entry.geometry === geometry) {
+    if (--entry.users > 0) return;
+    sharedShapes.delete(geometry.userData.shareKey);
+  }
+  geometry.dispose();
+}
+
+function bakeOne(parent, loose, single = false) {
   const old = parent.userData.baked;
   if (old) {
     parent.remove(old);
-    old.geometry.dispose();
+    freeShape(old.geometry);
+    parent.userData.baked = null;
   }
   const pieces = parent.children.filter(m => m.isMesh && !loose.includes(m) && !m.children.length &&
     m.geometry.type === 'BoxGeometry' && (m.visible || m.userData.inBake));
-  if (pieces.length < 2) return;
+  if (pieces.length < (single ? 1 : 2)) return;                 // (a lone box is drawn with the others, so it needs a shape too)
   const position = [], normal = [], color = [];
   for (const piece of pieces) {
     piece.updateMatrix();
@@ -575,7 +612,7 @@ function bakeOne(parent, loose) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
-  const baked = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const baked = new THREE.Mesh(shareShape(geometry), new THREE.MeshLambertMaterial({ vertexColors: true }));
   Object.assign(baked.userData, { unit: parent.userData.unit, isBaked: true });
   parent.userData.baked = baked;
   parent.add(baked);
@@ -986,9 +1023,12 @@ function bake(unit) {
   const parents = [group, ...(rig ? [...rig.legs, ...rig.arms] : []), gear?.spear, gear?.bow, gear?.lance, gear?.gun,
     ...(mount ? [mount.body, mount.rider, ...mount.arms, ...mount.hips, ...mount.knees, mount.neck, mount.tail] : []),
     ...(unit.wheels ?? []), unit.log, unit.net];
-  for (const parent of parents) if (parent) bakeOne(parent, loose);
+  const together = INSTANCED.includes(unit.type) && Boolean(unit.rig || unit.mount);
+  for (const parent of parents) if (parent) bakeOne(parent, loose, together);
   makeLod(unit);
+  if (together) instanceUnit(unit, parents.filter(Boolean));
 }
+const INSTANCED = ['villager', 'soldier', 'archer', 'musketeer', 'horseman', 'horseArcher', 'knight'];     // drawn together (see below)
 
 // ---------- Crowds ----------
 // A soldier is about seven draw calls (body, two legs, two arms, gear, team circle). In a big battle that is
@@ -1021,11 +1061,11 @@ function mergeGeometries(list) {
 function makeLod(unit) {
   if (unit.lod) {
     unit.group.remove(unit.lod);
-    unit.lod.geometry.dispose();
+    freeShape(unit.lod.geometry);
     for (const part of unit.lodParts ?? []) part.visible = true;
   }
   Object.assign(unit, { lod: null, lodParts: [], lodOn: false });
-  if (!(unit.rig || unit.mount) || !unit.damage || unit.type === 'villager') return;
+  if (!(unit.rig || unit.mount) || !unit.damage || INSTANCED.includes(unit.type)) return;     // drawn together instead
   const { group } = unit;
   group.updateMatrixWorld(true);
   const inverse = new THREE.Matrix4().copy(group.matrixWorld).invert(), geometries = [], parts = [];
@@ -1042,7 +1082,7 @@ function makeLod(unit) {
     material ??= o.material;
   });
   if (geometries.length < 3) return;
-  unit.lod = new THREE.Mesh(mergeGeometries(geometries), material);
+  unit.lod = new THREE.Mesh(shareShape(mergeGeometries(geometries)), material);
   unit.lod.visible = false;
   unit.lod.userData.unit = unit;
   unit.lodParts = parts;
@@ -1134,14 +1174,122 @@ function own(unit, player) {
   unit.id = nextId++;
   voxelUnit(unit);
   tint(unit.group, player.color, UNIFORMS);
-  const disc = new THREE.Mesh(new THREE.CircleGeometry(Math.max(unit.radius, 0.45) + 0.12, 20),
-    new THREE.MeshBasicMaterial({ color: player.color }));
+  // The disc is drawn with all the others in one call (see updateDiscs). The hidden one stays
+  // on the unit only so a click near its feet still picks it.
+  const radius = Math.max(unit.radius, 0.45) + 0.12, y = unit.water ? 0.06 : 0.02;
+  if (!discShapes.has(radius)) discShapes.set(radius, new THREE.CircleGeometry(radius, 20));
+  const disc = new THREE.Mesh(discShapes.get(radius), DISC_CLICK);
+  disc.visible = false;
   disc.rotation.x = -Math.PI / 2;
-  disc.position.y = unit.water ? 0.06 : 0.02;
+  disc.position.y = y;
   disc.userData.unit = unit;
   unit.group.add(disc);
+  unit.disc = { color: new THREE.Color(player.color), matrix: new THREE.Matrix4().compose(
+    new THREE.Vector3(0, y, 0), new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), new THREE.Vector3(radius, radius, 1)) };
+  discUnits.add(unit);
   bake(unit);
   return unit;
+}
+
+const discShapes = new Map(), discUnits = new Set(), DISC_CLICK = new THREE.MeshBasicMaterial();
+let discs = null;
+function updateDiscs() {
+  if (!discUnits.size) return;
+  if (!discs || discUnits.size > discs.instanceMatrix.count) {
+    if (discs) { scene.remove(discs); discs.dispose(); }
+    discs = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 20), new THREE.MeshBasicMaterial(), Math.max(1024, discUnits.size * 2));
+    discs.frustumCulled = false;
+    discs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(discs);
+  }
+  const place = new THREE.Matrix4();
+  let n = 0;
+  for (const u of discUnits) {
+    const { group } = u;
+    if (!group.parent) { discUnits.delete(u); continue; }
+    if (!group.visible) continue;
+    group.updateWorldMatrix(true, false);
+    discs.setMatrixAt(n, place.multiplyMatrices(group.matrixWorld, u.disc.matrix));
+    discs.setColorAt(n++, u.disc.color);
+  }
+  discs.count = n;
+  discs.instanceMatrix.needsUpdate = true;
+  if (discs.instanceColor) discs.instanceColor.needsUpdate = true;
+}
+
+// ---------- Villagers drawn together ----------
+// A villager is five baked shapes (body, two legs, two arms), each moved by its joint. Every shape that
+// looks the same is drawn for all villagers at once, in one call, at the place its joint has put it.
+// The villager keeps its own shapes, hidden: clicking, hit flashes, tools, loads and the outline work on those.
+const instUnits = new Set(), instPool = new Map(), instFrustum = new THREE.Frustum(), instBall = new THREE.Sphere(), instView = new THREE.Matrix4();
+let instMaterial = null, instFrames = 0;
+
+function instanceUnit(unit, parents) {
+  unit.inst = parents.map(parent => parent.userData.baked).filter(Boolean).map(mesh => ({ mesh, parent: mesh.parent }));
+  for (const { mesh } of unit.inst) mesh.visible = false;
+  instUnits.add(unit);
+}
+
+function plainUnit(unit) {                       // back to being drawn by itself (it fell, for one)
+  for (const { mesh } of unit.inst ?? []) mesh.visible = true;
+  unit.inst = null;
+  instUnits.delete(unit);
+}
+
+function instanceSlot(geometry) {
+  let slot = instPool.get(geometry);
+  if (!slot) instPool.set(geometry, slot = { mesh: null, n: 0, cap: 0, idle: 0 });
+  if (slot.n >= slot.cap) {
+    const mesh = new THREE.InstancedMesh(geometry, instMaterial, Math.max(32, slot.cap * 2));
+    mesh.frustumCulled = false;
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    if (slot.mesh) {
+      mesh.instanceMatrix.array.set(slot.mesh.instanceMatrix.array.subarray(0, slot.n * 16));
+      scene.remove(slot.mesh);
+      slot.mesh.dispose();
+    }
+    scene.add(mesh);
+    slot.mesh = mesh;
+    slot.cap = mesh.instanceMatrix.count;
+  }
+  return slot;
+}
+
+function updateInstances() {
+  if (!instUnits.size && !instPool.size) return;
+  instMaterial ??= new THREE.MeshLambertMaterial({ vertexColors: true });
+  camera.updateMatrixWorld();
+  instFrustum.setFromProjectionMatrix(instView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  for (const slot of instPool.values()) slot.n = 0;
+  for (const u of instUnits) {
+    const { group } = u;
+    if (!group.parent) { instUnits.delete(u); continue; }
+    if (!group.visible) continue;
+    instBall.set(group.position, 8);                       // wide enough that its shadow is not lost at the edge
+    if (!instFrustum.intersectsSphere(instBall)) continue;
+    group.updateMatrixWorld(true);
+    for (const { mesh } of u.inst) {
+      let shown = true;                                    // a spear put down hides its shape with it
+      for (let p = mesh.parent; shown && p && p !== group; p = p.parent) shown = p.visible;
+      if (!shown) continue;
+      const slot = instanceSlot(mesh.geometry);
+      slot.mesh.setMatrixAt(slot.n++, mesh.parent.matrixWorld);
+    }
+  }
+  const quiet = instFrames++ % 60 === 0;
+  for (const [geometry, slot] of instPool) {
+    if (!slot.mesh) continue;
+    slot.mesh.count = slot.n;
+    slot.mesh.visible = slot.n > 0;
+    slot.mesh.instanceMatrix.needsUpdate = true;
+    if (slot.n) slot.idle = 0;
+    else if (quiet && ++slot.idle > 3) {                    // nobody uses this shape any more
+      scene.remove(slot.mesh);
+      slot.mesh.dispose();
+      instPool.delete(geometry);
+    }
+  }
 }
 
 function spawn(type, x, z, player) {
@@ -1165,6 +1313,7 @@ function sendShipment(player, building, name) {
 const needsAge = key => `Needs the ${AGES[AGE_OF[key] - 1].name} age`;
 COSTS.advance = AGES[1].cost;
 const COTTON_WORKERS = 10;
+const MINE_SPACING = 25;                         // no two mines closer than this
 const FARMHOUSE_HALF = 1.6;     // the house in the middle of a cotton farm is solid
 // Where each worker stands, between the rows around the house
 const COTTON_SPOTS = [[-2, -3.5], [0, -3.5], [2, -3.5], [-2, 3.5], [0, 3.5], [2, 3.5],
@@ -1204,7 +1353,8 @@ const STATS = {
   ram: { hp: 240, damage: 0, siege: 200, speed: 3, radius: 0.75, reload: 2 },
   // Sleeps somewhere on the map until a town feeds him. His hammer catches everyone round the blow
   giant: { hp: 1000, damage: 30, reach: 2.5, speed: MARCH_SPEED, radius: 1.1, reload: 2.6 },
-  bear: { hp: 120, damage: 7.2, speed: 3, radius: 0.8 },   // slower than people, so they can flee
+  bear: { hp: 120, damage: 7.2, speed: 3, radius: 0.8 },
+  deer: { hp: 70, damage: 0, speed: 4.4, radius: 0.5 },   // slower than people, so they can flee
   // What watches over a ruin's treasure: a soldier and an archer, only stronger
   guardSoldier: { hp: 200, damage: 8.5, reach: 1.5, speed: MARCH_SPEED, radius: BODY_RADIUS },
   guardArcher: { hp: 125, damage: 7.5, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10 },
@@ -1223,6 +1373,8 @@ const ATTACK_KIND = { archer: 'pierce', horseArcher: 'pierce', musketeer: 'pierc
 const attackKind = type => ATTACK_KIND[type] ?? 'melee';
 const ARMOR_SCALE = 0.3;         // damage was cut to 30%, so armor is too
 const armorOf = (type, kind) => kind === 'siege' ? 0 : Math.round((ARMOR[type]?.[kind] ?? 0) * ARMOR_SCALE * 10) / 10;
+const HUNT_DAMAGE = 36, HUNT_RANGE = 8, DEER_FOOD = 100;       // a deer has 70 health, so a villager needs two arrows
+const DEER_HERD = 14, DEER_RUN = 14, DEER_SPOOK = 5, DEER_WALK = 1.1;
 const ATTACK_COOLDOWN = 2;      // seconds between hits
 // Who has the edge on whom: every kind of attacker has a multiplier against each kind of victim (1 when not listed)
 const GROUPS = { walking: ['soldier', 'archer', 'musketeer', 'villager', 'discoverer'], horse: ['horseman', 'horseArcher', 'knight'],
@@ -2097,6 +2249,7 @@ function updateGates(dt) {
 // Used when a gate replaces a block of wall
 function removeBuilding(building) {
   buildings.splice(buildings.indexOf(building), 1);
+  if (building.rope) dropRiders(building);
   scene.remove(building.group, building.foundation);
   clearSite(building);
   if (activeBuilding === building) selectBuilding(null);
@@ -2296,6 +2449,8 @@ const bridgePiece = (key, make, owner, x, y, z) => {
 };
 
 function createBridge(x, z, owner = me) {
+  const rope = ropeAt(x, z);
+  if (rope) return createRopeBridge(rope, owner);
   const { length } = bridgeAxis(x, z) === 'v' ? streamSpanAt(x, z) ?? { length: 8 } : bridgeSpan(z);
   if (owner.upgrades.has('drawbridge')) return createDrawbridge(length, owner);
   const group = new THREE.Group(), total = Math.round(length * 10);
@@ -2303,6 +2458,41 @@ function createBridge(x, z, owner = me) {
     const long = Math.min(20, total - from), last = from + long >= total;
     group.add(...bridgePiece(`deck ${long} ${last}`, () => deckModel(long, last), owner, -length / 2 + (from + long / 2) / 10, 0.03, 0));
   }
+  return { group };
+}
+
+// Planks with gaps hang in a curve from rope rails, between log posts on the cliff tops at each end.
+// The model runs along x, the middle of the ravine at 0; its cubes are a quarter unit.
+const ROPE_WOOD = [0xa87a45, 0x9a6b3a, 0xb58650, 0x8a5e30], ROPE_LOG = [0x6a4526, 0x5e3f22, 0x74502c], ROPE_CORD = [0xc9b27a, 0xbfa56a];
+const ropeMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+function createRopeBridge(rope, owner = me) {
+  const group = new THREE.Group(), Q = 0.25, W = 12, V0 = -6;
+  const half = Math.round(rope.span * 2), UA = -half, UB = half, UL = UA - 8, UR = UB + 8;
+  const DT = Math.round(rope.top * 4) + 1, cap = new THREE.Color(owner.color).getHex();      // DT: the top of the planks, a cube over the cliff top
+  const wood = (k, s) => ROPE_WOOD[Math.floor(hash(k, s, 6) * ROPE_WOOD.length)], log = (a, b) => ROPE_LOG[Math.floor(hash(a, b, 7) * ROPE_LOG.length)];
+  const piece = make => group.add(new THREE.Mesh(voxelShape(make, Q), ropeMaterial));
+  const post = e => piece(set => {
+    for (const v of [-1, W - 2]) for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) {
+      for (let w = DT; w < DT + 13; w++) set(e + a, w, V0 + v + b, log(e + a, w));
+      set(e + a, DT + 13, V0 + v + b, a === 1 && b === 1 ? cap : wood(a, b));
+    }
+    for (let v = -1; v < W + 1; v++) { set(e + 1, DT + 10, V0 + v, log(e, v)); set(e + 1, DT + 11, V0 + v, log(e, v + 9)); }
+  });
+  const deck = (u0, u1) => piece(set => {
+    for (let u = u0; u < u1; u++) {
+      const gap = u >= UA && u < UB, t = gap ? (u - UA + 0.5) / (UB - UA) : 0;
+      const dw = DT - (gap ? Math.round(7 * 4 * t * (1 - t)) : 0), hand = dw + 7, plank = Math.floor((u - UL) / 4);
+      if (!(gap && (u - UL) % 4 === 3)) for (let v = 0; v < W; v++) for (let w = dw - 2; w < dw; w++) set(u, w, V0 + v, wood(plank, v >> 2));
+      for (const v of [1, W - 2]) set(u, dw - 3, V0 + v, ROPE_CORD[0]);                            // the ropes under the planks
+      for (const v of [0, W - 1]) {
+        set(u, hand, V0 + v, ROPE_CORD[1]);                                                       // the hand ropes
+        if ((u - UL) % 4 === 1) for (let w = dw; w < hand; w++) set(u, w, V0 + v, ROPE_CORD[0]);
+      }
+    }
+  });
+  post(UL + 1);                       // built from one end to the other
+  for (let u = UL; u < UR; u += 8) deck(u, Math.min(u + 8, UR));
+  post(UR - 4);
   return { group };
 }
 
@@ -3755,8 +3945,9 @@ function placeBuilding(type, x, z, gate, owner = me, look) {
     cloth.position.set(half + 0.15, top - 0.25, half - 0.2);
     group.add(pole, cloth);
   }
-  const vertical = type === 'bridge' && bridgeAxis(x, z) === 'v';
-  const span = type === 'bridge' ? (vertical ? streamSpanAt(x, z)?.length ?? 8 : bridgeSpan(z).length) : half * 2;
+  const rope = type === 'bridge' ? ropeAt(x, z) : null;           // between two cliffs, or over water
+  const vertical = rope ? rope.axis === 'v' : type === 'bridge' && bridgeAxis(x, z) === 'v';
+  const span = rope ? rope.span : type === 'bridge' ? (vertical ? streamSpanAt(x, z)?.length ?? 8 : bridgeSpan(z).length) : half * 2;
   if (vertical) group.rotation.y = Math.PI / 2;                    // over a branch the deck runs north to south
   const foundation = box(vertical ? half * 2 : span, 0.08, vertical ? span : half * 2, type === 'house' ? 0xb89a66 : 0x7a6240);    // light dirt round a house
   const base = heightAt(x, z);
@@ -3770,7 +3961,8 @@ function placeBuilding(type, x, z, gate, owner = me, look) {
   group.traverse(part => { part.userData.building = building; });
   foundation.userData.building = building;
   building.foundation = foundation;
-  if (type === 'bridge') Object.assign(building, { draw: Boolean(leaves), vertical, span });
+  if (type === 'bridge') Object.assign(building, { draw: Boolean(leaves), vertical, span, rope });
+  if (rope) ropes++;
   if (type === 'mine') {                                        // turned so its back is in the mountain
     building.cart = cart;
     building.facing = mineFacing(x, z) ?? [0, -1];
@@ -3780,9 +3972,10 @@ function placeBuilding(type, x, z, gate, owner = me, look) {
   if (type === 'fortress') Object.assign(building, FORTRESS, { cooldown: 0, muzzle: 4.6 });
   if (type === 'bridge') {
     // Built from either end, since nobody can stand in the middle yet
+    const reach = span / 2 + (rope ? 1.8 : 0.7);                 // on the cliff top, beside the first post
     building.spots = [-1, 1].flatMap(side => [-1.2, 0, 1.2].map(d => vertical
-      ? new THREE.Vector2(x + d, z + side * (span / 2 + 0.7))
-      : new THREE.Vector2(x + side * (span / 2 + 0.7), z + d)));
+      ? new THREE.Vector2(x + d, z + side * reach)
+      : new THREE.Vector2(x + side * reach, z + d)));
   }
   if (type === 'gate') {
     building.gate = gate ?? { axis, cells: [] };
@@ -3831,6 +4024,10 @@ function canPlace(type, x, z, owner = me) {
   if (![[-half, -half], [half, -half], [-half, half], [half, half]].every(([dx, dz]) => opened(x + dx, z + dz, owner.team))) return false;
   if (type !== 'bridge' && (!level(x, z, half - 0.01) || streamWet(x, z, half + 0.5))) return false;
   if (sites.some(s => s.kind !== 'relic' && !(s.kind === 'giant' && s.done) && Math.abs(x - s.x) < half + (s.kind === 'post' ? 3 : 2) && Math.abs(z - s.z) < half + (s.kind === 'post' ? 4 : 2))) return false;
+  if (type === 'bridge') {
+    const rope = ropeAt(x, z);
+    if (rope) return Math.abs(x - rope.x) < 0.01 && Math.abs(z - rope.z) < 0.01 && canPlaceRope(rope);
+  }
   if (type === 'bridge' && bridgeAxis(x, z) === 'v') {
     const span = streamSpanAt(x, z);
     if (!span || Math.abs(z - span.z) > 0.01) return false;
@@ -3847,6 +4044,7 @@ function canPlace(type, x, z, owner = me) {
       : Math.abs(z - b.z) >= half + b.half || Math.abs(x - b.x) >= span.length / 2 + b.half);
   }
   if (type === 'mine' && !mineFacing(x, z)) return false;
+  if (type === 'mine' && buildings.some(b => b.type === 'mine' && Math.hypot(b.x - x, b.z - z) < MINE_SPACING)) return false;     // mines keep their distance
   if (isBarrier(type)) {
     const [min, max] = riverSpan(z - half, z + half);
     const room = RIVER_HALF + half;
@@ -4783,7 +4981,7 @@ const BLOCK_CHANCE = 0.6;      // an enemy standing in the line of fire often ta
 function shoot(attacker, victim, offset = 0) {
   const heavy = Boolean(attacker.splash) || attacker.type === 'culverin';
   let miss = false;
-  if (!guest && attacker.owner && !heavy && !victim.half) {             // the host decides; friends only watch
+  if (!guest && attacker.owner && !heavy && !victim.half && !victim.deer) {             // the host decides; friends only watch
     const from = attacker.group.position, to = victim.group.position;
     const dx = to.x - from.x, dz = to.z - from.z, length = Math.hypot(dx, dz) || 1;
     let along = length;
@@ -4937,7 +5135,7 @@ const CUBE = 0.2;
 // `make` sets cubes (x and z around the middle, y from the ground up); only faces that show are kept,
 // joined wherever neighbours are the same colour.
 function voxelShape(make, size = CUBE) {
-  const cubes = new Map(), key = p => (p[0] + 32) + (p[1] + 32) * 64 + (p[2] + 32) * 4096;
+  const cubes = new Map(), key = p => (p[0] + 1024) + (p[1] + 1024) * 2048 + (p[2] + 1024) * 4194304;
   make((x, y, z, colour) => { if (y >= 0) cubes.set(key([x, y, z]), { at: [x, y, z], colour }); });
   const position = [], normal = [], color = [], tone = new THREE.Color();
   for (const [axis, side] of [[0, 1], [0, -1], [1, 1], [2, 1], [2, -1]]) {       // nobody sees them from below
@@ -5495,13 +5693,298 @@ function heightAt(x, z) {
     const t = THREE.MathUtils.clamp((h.flat + h.slope - Math.hypot(dx, dz) * wobble) / h.slope, 0, 1);
     height = Math.max(height, HILL_HEIGHT * t * t * (3 - 2 * t));
   }
-  return height;
+  if (cliffCols) height = Math.max(height, cliffTop(x, z));
+  return ropes ? deckHeight(x, z, height) : height;
+}
+// ---------- Cliffs ----------
+// Tall grey cliffs in two kinds: pairs that face each other across a ravine (a rope bridge crosses it), and single ones.
+// Walls are steep. Some cliffs have one side that leans down to the ground in natural terraces, so people can walk up.
+// Heights are kept as columns of half-unit cubes: the walls, the walking and the picture all come from them.
+const CLIFF_CUBE = 0.5, ROPE_WIDTH = 3, ROPE_ANCHOR = 2, ROPE_SAG = 1.75, WALL_RISE = 1.6;
+let cliffs = [], ravines = [], cliffCols = null, wallCells = null, CLIFF_SIDE = 0, WALL_SIDE = 0, ropes = 0, scenic = false;
+const colAt = (cx, cz) => cliffCols && cx >= -HEART && cz >= -HEART && cx <= HEART && cz <= HEART ? cliffCols[(cz + HEART) * CLIFF_SIDE + cx + HEART] : 0;
+function cliffTop(x, z) {
+  if (!cliffCols) return 0;
+  const gx = x * 2, gz = z * 2, i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j;
+  return ((colAt(i, j) * (1 - fx) + colAt(i + 1, j) * fx) * (1 - fz) + (colAt(i, j + 1) * (1 - fx) + colAt(i + 1, j + 1) * fx) * fz) * CLIFF_CUBE;
+}
+// A finished rope bridge is a floor over the ravine, sagging in the middle
+function deckHeight(x, z, base) {
+  for (const b of buildings) {
+    if (!b.rope || b.progress < 1) continue;
+    const r = b.rope, h = r.axis === 'h', along = (h ? x : z) - r.from, across = h ? z - b.z : x - b.x;
+    if (Math.abs(across) > ROPE_WIDTH / 2 + 1 || along < -ROPE_ANCHOR || along > r.span + ROPE_ANCHOR) continue;
+    const t = Math.min(1, Math.max(0, along / r.span));
+    return Math.max(base, r.top + 0.25 - ROPE_SAG * 4 * t * (1 - t));
+  }
+  return base;
+}
+// Is this spot (a whole-unit square) on a finished rope bridge, so its steep edge is not in the way?
+function onDeck(x, z) {
+  for (const b of buildings) {
+    if (!b.rope || b.progress < 1) continue;
+    const r = b.rope, h = r.axis === 'h', along = (h ? x : z) - r.from, across = h ? z - b.z : x - b.x;
+    if (Math.abs(across) <= ROPE_WIDTH / 2 + 1.1 && along >= -ROPE_ANCHOR - 0.6 && along <= r.span + ROPE_ANCHOR + 0.6) return true;
+  }
+  return false;
+}
+function wallNear(x, z, reach) {
+  const half = HEART / 2, i0 = Math.round(x - reach + half), i1 = Math.round(x + reach + half), j0 = Math.round(z - reach + half), j1 = Math.round(z + reach + half);
+  for (let j = Math.max(0, j0); j <= Math.min(HEART, j1); j++) {
+    for (let i = Math.max(0, i0); i <= Math.min(HEART, i1); i++) {
+      if (wallCells[j * WALL_SIDE + i] && !(ropes && onDeck(i - half, j - half))) return true;
+    }
+  }
+  return false;
+}
+// Scenery stays off the cliffs themselves
+function cliffBody(x, z, reach) {
+  return cliffTop(x, z) > 0.2 || (reach > 0 && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => cliffTop(x + dx * reach, z + dz * reach) > 0.2));
+}
+const pitAt = (x, z) => ravines.some(r => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
+
+// Where cliffs go: `free` says whether a spot is open land. Pairs share a ravine; every cliff may have a terraced side.
+function planCliffs(rand, free) {
+  const list = [], ravines = [], half = HEART / 2;
+  const clash = (x0, x1, z0, z1) => list.some(c => x0 < c.x1 + 10 && x1 > c.x0 - 10 && z0 < c.z1 + 10 && z1 > c.z0 - 10);
+  const fits = (x0, x1, z0, z1) => {
+    if (Math.abs(x0) > half - 8 || Math.abs(x1) > half - 8 || Math.abs(z0) > half - 8 || Math.abs(z1) > half - 8 || clash(x0, x1, z0, z1)) return false;
+    for (let x = x0; x <= x1 + 3; x += 6) for (let z = z0; z <= z1 + 3; z += 6) if (!free(Math.min(x, x1), Math.min(z, z1))) return false;
+    return true;
+  };
+  const stepLen = h => Math.round(h * 1.45);                         // in cubes, how far the terraces run
+  const pickOne = options => options[Math.floor(rand() * options.length)];
+  let group = 0;
+  const pairs = Math.max(1, Math.round(HEART / 80));
+  for (let made = 0, tries = 0; made < pairs && tries < 3000; tries++) {
+    const h = 12 + Math.floor(rand() * 7), mirror = rand() < 0.5, axis = rand() < 0.5 ? 'h' : 'v';
+    const gap = 8 + 2 * Math.floor(rand() * 3), reachA = 14 + Math.floor(rand() * 6), reachB = 9 + Math.floor(rand() * 6);
+    const lenA = 26 + Math.floor(rand() * 7), lenB = 22 + Math.floor(rand() * 11), shift = Math.floor((rand() * 2 - 1) * 4);
+    const cu = Math.round((rand() * 2 - 1) * Math.max(10, half - 40)), cv = Math.round((rand() * 2 - 1) * Math.max(10, half - 40));
+    // in the frame of the ravine: u across it, v along it. A is below it, B above (or the other way round).
+    let A = [cu - gap / 2 - reachA, cu - gap / 2, cv - Math.round(lenA / 2), cv + Math.round(lenA / 2)];
+    let B = [cu + gap / 2, cu + gap / 2 + reachB, cv + shift - Math.round(lenB / 2), cv + shift + Math.round(lenB / 2)];
+    const o0 = Math.max(A[2], B[2]), o1 = Math.min(A[3], B[3]);
+    if (o1 - o0 < 16) continue;
+    let ravine = [A[1], B[0], o0, o1];
+    if (mirror) { const flip = ([a, b, c, d]) => [-b, -a, c, d]; A = flip(A); B = flip(B); ravine = flip(ravine); }
+    const world = ([u0, u1, v0, v1]) => axis === 'h' ? { x0: u0, x1: u1, z0: v0, z1: v1 } : { x0: v0, x1: v1, z0: u0, z1: u1 };
+    const wa = world(A), wb = world(B);
+    if (!fits(wa.x0, wa.x1, wa.z0, wa.z1) || !fits(wb.x0, wb.x1, wb.z0, wb.z1)) continue;
+    const lowU = axis === 'h' ? 'w' : 'n', highU = axis === 'h' ? 'e' : 's', lowV = axis === 'h' ? 'n' : 'w', highV = axis === 'h' ? 's' : 'e';
+    const len = stepLen(h), outerA = mirror ? highU : lowU, outerB = mirror ? lowU : highU;
+    const sidesA = [lowV, highV, ...(reachA >= len / 4 + 8 ? [outerA] : [])], sidesB = [lowV, highV, ...(reachB >= len / 4 + 8 ? [outerB] : [])];
+    list.push({ ...wa, h, steps: pickOne(sidesA), len, group }, { ...wb, h, steps: rand() < 0.5 ? null : pickOne(sidesB), len, group });
+    const r = world(ravine);
+    ravines.push({ x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1, h, axis, group });
+    group++;
+    made++;
+  }
+  const singles = Math.max(2, Math.round(HEART / 50));
+  for (let made = 0, tries = 0; made < singles && tries < 1500; tries++) {
+    const h = 5 + Math.floor(rand() * 10), w = 10 + Math.round(rand() * 12), d = 10 + Math.round(rand() * 12);
+    const x = Math.round((rand() * 2 - 1) * (half - 30)), z = Math.round((rand() * 2 - 1) * (half - 30));
+    const box = { x0: x - Math.round(w / 2), x1: x + Math.round(w / 2), z0: z - Math.round(d / 2), z1: z + Math.round(d / 2) };
+    if (!fits(box.x0, box.x1, box.z0, box.z1)) continue;
+    const len = stepLen(h), room = { n: d, s: d, w: w, e: w };
+    const sides = ['n', 's', 'w', 'e'].filter(s => room[s] >= len / 2 + 6);
+    list.push({ ...box, h, steps: sides.length && rand() < 0.85 ? pickOne(sides) : null, len, group: group++ });
+    made++;
+  }
+  return { list, ravines };
+}
+// Cliffs in the sea, or on water or rock that came later, are dropped together with their partner
+function pruneCliffs(plan) {
+  if (!plan) return plan;
+  const bad = new Set();
+  for (const c of plan.list) {
+    for (let x = c.x0 - 2; x <= c.x1 + 2 && !bad.has(c.group); x += 3) {
+      for (let z = c.z0 - 2; z <= c.z1 + 2; z += 3) if (landAt(x, z)) { bad.add(c.group); break; }
+    }
+  }
+  return { list: plan.list.filter(c => !bad.has(c.group)), ravines: plan.ravines.filter(r => !bad.has(r.group)) };
+}
+
+// One column: the outline wanders, the rim breaks into shelves, and a terraced side leans down in warped contour lines
+function columnHeight(c, [X0, X1, Z0, Z1, len], cx, cz) {
+  const wob = (noise(cx, cz, 7, 3) - 0.5) * 3.2 + (noise(cx, cz, 2.5, 4) - 0.5) * 1.2;
+  const d = Math.min(cx - X0, X1 - cx, cz - Z0, Z1 - cz) + 0.5 + wob;
+  if (d < 0.5) return 0;
+  let h = c.h;
+  if (c.steps) {
+    const along = { s: cz - (Z1 - len), n: (Z0 + len) - cz, e: cx - (X1 - len), w: (X0 + len) - cx }[c.steps];
+    const run = Math.min(1, Math.max(0, along / len));
+    const warp = (noise(cx, cz, 3.2, 5) - 0.5) * 2.6 + (noise(cx, cz, 9, 6) - 0.5) * 3;
+    h = Math.round(c.h * (1 - Math.pow(run, 0.92)) + warp * run * (1 - run) * 2.2 + (hash(cx, cz, 7) - 0.5) * 0.5);
+    h = Math.max(h, run > 0.97 ? 1 : 2);
+  } else if (d < 3.2) {
+    const shelf = noise(cx, cz, 5, 8);
+    if (shelf > 0.64) h = Math.max(2, Math.round(c.h * (0.45 + 0.3 * hash(cx >> 2, cz >> 2, 9))));
+    else if (shelf > 0.5 && d < 1.8) h = c.h - 1 - Math.floor(hash(cx, cz, 10) * 2);
+  }
+  return h;
+}
+function buildCliffs(plan) {
+  cliffs = plan?.list ?? [];
+  ravines = plan?.ravines ?? [];
+  cliffCols = wallCells = null;
+  if (!cliffs.length) return;
+  CLIFF_SIDE = HEART * 2 + 1;
+  cliffCols = new Uint8Array(CLIFF_SIDE * CLIFF_SIDE);
+  for (const c of cliffs) {
+    c.cells = [Math.round(c.x0 * 2), Math.round(c.x1 * 2), Math.round(c.z0 * 2), Math.round(c.z1 * 2), c.len];
+    const [X0, X1, Z0, Z1] = c.cells;
+    for (let cz = Z0 - 8; cz <= Z1 + 8; cz++) {
+      for (let cx = X0 - 8; cx <= X1 + 8; cx++) {
+        if (cx < -HEART || cz < -HEART || cx > HEART || cz > HEART) continue;
+        let h = columnHeight(c, c.cells, cx, cz);
+        if (!h) {                                              // loose stones at the foot
+          const near = Math.max(X0 - cx, cx - X1, Z0 - cz, cz - Z1);
+          if (near < 4 && hash(cx, cz, 11) < 0.1 * (1 - near / 4)) h = 1 + (hash(cx, cz, 12) < 0.3 ? 1 : 0);
+        }
+        const at = (cz + HEART) * CLIFF_SIDE + cx + HEART;
+        if (h > cliffCols[at]) cliffCols[at] = h;
+      }
+    }
+  }
+  // steep ground nobody can walk, and the floor of every ravine
+  WALL_SIDE = HEART + 1;
+  wallCells = new Uint8Array(WALL_SIDE * WALL_SIDE);
+  const half = HEART / 2, around = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [0.7, -0.7], [-0.7, 0.7], [-0.7, -0.7]];
+  const cover = (x0, x1, z0, z1, work) => {
+    for (let j = Math.max(0, Math.floor(z0 + half)); j <= Math.min(HEART, Math.ceil(z1 + half)); j++) {
+      for (let i = Math.max(0, Math.floor(x0 + half)); i <= Math.min(HEART, Math.ceil(x1 + half)); i++) work(i, j, i - half, j - half);
+    }
+  };
+  for (const c of cliffs) {
+    cover(c.x0 - 4, c.x1 + 4, c.z0 - 4, c.z1 + 4, (i, j, x, z) => {
+      const here = cliffTop(x, z);
+      if (around.some(([dx, dz]) => Math.abs(cliffTop(x + dx, z + dz) - here) > WALL_RISE)) wallCells[j * WALL_SIDE + i] = 1;
+    });
+  }
+  for (const r of ravines) cover(r.x0, r.x1, r.z0, r.z1, (i, j) => { wallCells[j * WALL_SIDE + i] = 2; });
+  // the camera and the outlines treat a cliff like a mountain: its lowest column in each square
+  for (const c of cliffs) {
+    for (let z = Math.floor(c.z0 / BLOCK) * BLOCK - 2; z <= c.z1 + 2; z += BLOCK) {
+      for (let x = Math.floor(c.x0 / BLOCK) * BLOCK - 2; x <= c.x1 + 2; x += BLOCK) {
+        let low = Infinity;
+        for (const [dx, dz] of [[0.25, 0.25], [1.25, 0.25], [0.25, 1.25], [1.25, 1.25]]) low = Math.min(low, cliffTop(x + dx, z + dz));
+        if (low > 0.6) rockTops.set(`${Math.floor((x + MAP_SIZE / 2) / BLOCK) * BLOCK - MAP_SIZE / 2},${Math.floor((z + MAP_SIZE / 2) / BLOCK) * BLOCK - MAP_SIZE / 2}`, low);
+      }
+    }
+  }
+}
+
+// The picture: a cube for every exposed column, in grey stone bands with moss, grass on top and loose stones at the foot
+const CLIFF_STONE = [[0x8c897f, 0x97948a, 0x827f75], [0x777468, 0x6f6c63, 0x807d72], [0xa09c90, 0x9a968a, 0xaba79b], [0x706d63, 0x68655c, 0x7a766b]];
+const CLIFF_GRASS = [0x5f9e3f, 0x68a845, 0x579238], CLIFF_DIRT = [0x8a6a42, 0x7a5f3c, 0x967650], CLIFF_MOSS = 0x5e7d3a;
+const cliffMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+function cliffShape(c) {
+  const [X0, X1, Z0, Z1] = c.cells;
+  const pick = (list, cx, cz, y, salt) => list[Math.floor(hash(cx + y * 3, cz - y * 5, salt) * list.length)];
+  return voxelShape(set => {
+    for (let cz = Z0 - 8; cz <= Z1 + 8; cz++) {
+      for (let cx = X0 - 8; cx <= X1 + 8; cx++) {
+        const h = colAt(cx, cz);
+        if (!h) continue;
+        const lowest = Math.min(colAt(cx + 1, cz), colAt(cx - 1, cz), colAt(cx, cz + 1), colAt(cx, cz - 1));
+        const foot = h <= 2 && lowest === 0 && hash(cx, cz, 13) < 0.5;                  // a stone on the ground, not part of the cliff
+        for (let y = 0; y < h; y++) {
+          const open = colAt(cx + 1, cz) <= y || colAt(cx - 1, cz) <= y || colAt(cx, cz + 1) <= y || colAt(cx, cz - 1) <= y;
+          let colour;
+          if (foot) colour = pick(CLIFF_STONE[0], cx, cz, y, 20);
+          else if (y === h - 1) {
+            const stairs = lowest < h - 1 || (lowest < h && h > 3);
+            colour = stairs && noise(cx, cz, 5, 30) > 0.62 && hash(cx, cz, 31) < 0.8 ? pick(CLIFF_STONE[Math.floor(y / 2) % 4], cx, cz, y, 32)   // rock showing through the terraces
+              : noise(cx, cz, 3, 14) > 0.78 && h < 16 ? pick(CLIFF_DIRT, cx, cz, y, 21) : hash(cx, cz, 15) < 0.04 ? 0x97948a : pick(CLIFF_GRASS, cx, cz, y, 22);
+          } else if (open) {
+            colour = y >= h - 3 && noise(cx, cz, 4, 16) > 0.58 && hash(cx, cz, y + 17) < 0.5 ? CLIFF_MOSS
+              : y >= h - 2 && hash(cx, cz, y + 18) < 0.28 ? pick(CLIFF_DIRT, cx, cz, y, 23) : pick(CLIFF_STONE[Math.floor(y / 2) % 4], cx, cz, y, 24);
+          } else colour = pick(CLIFF_STONE[1], cx, cz, y, 25);
+          set(cx, y, cz, colour);
+        }
+      }
+    }
+  }, CLIFF_CUBE);
+}
+// A clicked point on a cliff top has to hit something: a plain sheet laid over each cliff, not drawn
+function cliffSheet(c) {
+  const x0 = Math.floor(c.x0) - 4, z0 = Math.floor(c.z0) - 4, nx = Math.ceil(c.x1) + 4 - x0 + 1, nz = Math.ceil(c.z1) + 4 - z0 + 1;
+  const corners = [], faces = [];
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) corners.push(x0 + i, cliffTop(x0 + i, z0 + j) + 0.01, z0 + j);
+  for (let j = 0; j < nz - 1; j++) {
+    for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i;
+      faces.push(a, a + nx, a + 1, a + 1, a + nx, a + nx + 1);
+    }
+  }
+  const shape = new THREE.BufferGeometry();
+  shape.setAttribute('position', new THREE.Float32BufferAttribute(corners, 3));
+  shape.setIndex(faces);
+  return new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ visible: false }));
+}
+function drawCliffs(into) {
+  for (const c of cliffs) {
+    const mesh = new THREE.Mesh(cliffShape(c), cliffMaterial);
+    into.add(mesh);
+    const sheet = cliffSheet(c);
+    into.add(sheet);
+    hillMeshes.push(sheet);
+  }
+}
+
+// ---------- Rope bridges ----------
+// Between two cliffs of a pair a deck of planks hangs on ropes. `row` is where along the ravine it crosses.
+function ropeAt(x, z) {
+  if (!cliffCols) return null;
+  for (const r of ravines) {
+    const h = r.axis === 'h', a0 = h ? r.x0 : r.z0, a1 = h ? r.x1 : r.z1, b0 = h ? r.z0 : r.x0, b1 = h ? r.z1 : r.x1;
+    const a = h ? x : z, b = h ? z : x;
+    if (a < a0 - 5 || a > a1 + 5 || b < b0 - 2 || b > b1 + 2) continue;
+    const mid = (a0 + a1) / 2;
+    // the nearest row where both cliffs are full height right to their edge (a terraced side is not)
+    for (let k = 0; k <= 10; k++) {
+      for (const side of k ? [1, -1] : [1]) {
+        const row = Math.round(b) + side * k;
+        if (row < b0 + 3 || row > b1 - 3) continue;
+        const col = u => h ? colAt(Math.round(u * 2), row * 2) : colAt(row * 2, Math.round(u * 2));
+        if (col(mid) !== 0) continue;
+        let from = null, to = null;
+        for (let u = mid; u > a0 - 8 && from === null; u -= 0.5) if (col(u) >= r.h && col(u - 0.5) >= r.h && col(u - 1) >= r.h) from = u + 0.25;
+        for (let u = mid; u < a1 + 8 && to === null; u += 0.5) if (col(u) >= r.h && col(u + 0.5) >= r.h && col(u + 1) >= r.h) to = u - 0.25;
+        if (from === null || to === null || to - from < 5 || to - from > 22) continue;
+        const centre = (from + to) / 2;
+        return { axis: r.axis, from, to, span: to - from, top: r.h * CLIFF_CUBE, group: r.group, row, x: h ? centre : row, z: h ? row : centre };
+      }
+    }
+  }
+  return null;
+}
+function canPlaceRope(rope) {
+  const h = rope.axis === 'h';
+  if (buildings.some(b => b.rope && b.rope.group === rope.group && Math.abs((h ? b.z : b.x) - rope.row) < 6)) return false;
+  const near = (px, pz, reach) => h ? Math.abs(pz - rope.row) < reach + ROPE_WIDTH / 2 && px > rope.from - ROPE_ANCHOR - reach && px < rope.to + ROPE_ANCHOR + reach
+    : Math.abs(px - rope.row) < reach + ROPE_WIDTH / 2 && pz > rope.from - ROPE_ANCHOR - reach && pz < rope.to + ROPE_ANCHOR + reach;
+  return !buildings.some(b => b.type !== 'bridge' && near(b.x, b.z, b.half)) && !nodes.some(n => near(n.x, n.z, n.radius + 0.3));
+}
+// Units standing on a bridge that goes down fall into the ravine and are hurt
+function dropRiders(bridge) {
+  const r = bridge.rope, h = r.axis === 'h';
+  for (const v of [...units, ...bears]) {
+    const p = v.group.position, along = (h ? p.x : p.z) - r.from, across = h ? p.z - bridge.z : p.x - bridge.x;
+    if (v.water || Math.abs(across) > ROPE_WIDTH / 2 + 0.3 || along < 0 || along > r.span) continue;
+    v.hp -= 60;
+    v.path = [];
+    const out = pushOut(new THREE.Vector2(p.x, p.z), 0, sideOf(v));
+    p.set(out.x, heightAt(out.x, out.y), out.y);
+    if (v.hp <= 0) die(v);
+  }
 }
 const onHigh = o => heightAt(o.group.position.x, o.group.position.z) > HILL_HEIGHT * 0.6;
 // Archers, guns and the like shoot farther and harder from the top of a hill
 const HILL_SHOOTER = 1.1;
 const shooterBonus = u => u.range && u.group && !u.half && onHigh(u) ? HILL_SHOOTER : 1;
-const rangeOf = u => u.range && Math.round(u.range * shooterBonus(u) * 10) / 10;
+const rangeOf = u => u.range ? Math.round(u.range * shooterBonus(u) * 10) / 10 : u.type === 'villager' && u.target?.deer ? HUNT_RANGE : undefined;
 // Up on a wall, as opposed to merely on a hill
 
 // The road runs east to west, north and south of the middle, winding a little
@@ -5551,6 +6034,8 @@ let landGrid = new Uint8Array(LAND_CELLS * LAND_CELLS);
 
 // Does a square of this reach touch a mountain or a lake?
 function rough(x, z, reach = 0) {
+  if (wallCells && wallNear(x, z, reach)) return true;
+  if (scenic && cliffCols && cliffBody(x, z, reach + 1.5)) return true;
   const cell = v => THREE.MathUtils.clamp(Math.floor((v + MAP_SIZE / 2) / BLOCK), 0, LAND_CELLS - 1);
   for (let cz = cell(z - reach); cz <= cell(z + reach); cz++) {
     for (let cx = cell(x - reach); cx <= cell(x + reach); cx++) {
@@ -5759,6 +6244,7 @@ function shapeLand(wanted) {
   LAND_CELLS = MAP_SIZE / BLOCK;
   hillTops = [];
   hills = [];
+  buildCliffs(null);
   landGrid = new Uint8Array(LAND_CELLS * LAND_CELLS);
   if (wanted?.squares) {
     for (let i = 0; i < wanted.squares.length; i += 2) landGrid[wanted.squares[i]] = wanted.squares[i + 1];
@@ -5787,10 +6273,13 @@ function shapeLand(wanted) {
     ENGINE.params.streams = list;
     buildStreams(list);
     for (const [x, z] of ENGINE.given?.gaps ?? []) clearStream(x, z, 2.2);
+    ENGINE.params.cliffs = ENGINE.given ? ENGINE.given.cliffs : pruneCliffs(ENGINE.params.cliffs);       // the host's cliffs, or ours
+    buildCliffs(ENGINE.params.cliffs);
   }
   discard(heartLand);
   hillMeshes.length = 0;
   drawLand(heartBox(), heartLand);
+  drawCliffs(heartLand);
 }
 
 // What each town starts with, as places in the world: mountains and forests keep off them
@@ -5816,7 +6305,7 @@ function generateLand() {
   const inHeart = (x, z) => Math.abs(x) < half - 3 && Math.abs(z) < half - 3;
 
   // hills: rounded, a flat top and gentle slopes, each a different size
-  const wanted = Math.max(4, Math.round(HEART / 40));
+  const wanted = 0;                      // switched off for now: engine maps have cliffs instead (set to Math.max(4, Math.round(HEART / 40)) to bring hills back)
   for (let made = 0, tries = 0; made < wanted && tries < 600; tries++) {
     const little = HEART <= 160, flat = little ? 3 + rand() : 4.5 + rand() * 2, slope = little ? 5 : 7, radius = flat + slope;
     const x = (rand() * 2 - 1) * (half - radius - 8), z = (rand() * 2 - 1) * (half - radius - 8);
@@ -5831,6 +6320,16 @@ function generateLand() {
       if (Math.hypot(cx - x, cz - z) < radius + 3) near[index(i + lo, j + lo)] = 1;
     }
     made++;
+  }
+
+  // cliffs: pairs across a ravine and single ones, on open land away from towns, hills, the river and the roads
+  const cliffNear = new Uint8Array(LAND_CELLS * LAND_CELLS);
+  ENGINE.params.cliffs = planCliffs(rand, (x, z) => !keep(x, z) && hills.every(h => Math.hypot(h.x - x, h.z - z) > h.flat + h.slope + 2));
+  for (const c of ENGINE.params.cliffs.list) {
+    for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
+      const [x, z] = centre(i + lo, j + lo);
+      if (x > c.x0 - 5 && x < c.x1 + 5 && z > c.z0 - 5 && z < c.z1 + 5) near[index(i + lo, j + lo)] = cliffNear[index(i + lo, j + lo)] = 1;
+    }
   }
 
   const free = (i, j) => !landGrid[index(i, j)] && !near[index(i, j)];
@@ -5895,7 +6394,7 @@ function generateLand() {
         const [x, z] = centre(i + lo, j + lo);
         const across = Math.abs(x - xc - Math.sin((z - roadZ) / 9) * 2), along = Math.abs(z - roadZ);
         if (across > thick || along < 8 || along > length - noise(x, z, 5, salt + 7) * 8) continue;
-        if (!inHeart(x, z) || keep(x, z) || landGrid[index(i + lo, j + lo)]) continue;
+        if (!inHeart(x, z) || keep(x, z) || landGrid[index(i + lo, j + lo)] || cliffNear[index(i + lo, j + lo)]) continue;
         landGrid[index(i + lo, j + lo)] = ROCK;
         walled++;
       }
@@ -5926,7 +6425,7 @@ function generateLand() {
       // where it would meet rock, a hill, a town or a trading post, it ends there instead, as a pool
       const bad = ([px, pz]) => {
         const cell = index(Math.floor((px + half) / BLOCK) + lo, Math.floor((pz + half) / BLOCK) + lo);
-        return landGrid[cell] || heightAt(px, pz) > 0.1 || posts.some(([a, b]) => Math.hypot(px - a, pz - b) < 9 + STREAM_HALF) ||
+        return landGrid[cell] || heightAt(px, pz) > 0.1 || ENGINE.params.cliffs.list.some(c => px > c.x0 - 6 && px < c.x1 + 6 && pz > c.z0 - 6 && pz < c.z1 + 6) || posts.some(([a, b]) => Math.hypot(px - a, pz - b) < 9 + STREAM_HALF) ||
           STARTS.some(st => Math.hypot(px - st.x, pz - st.z) < home + STREAM_HALF);
       };
       for (let k = 0; k + 1 < control.length; k++) {
@@ -7015,7 +7514,7 @@ function paintGround(box = heartBox(), canvas = groundCanvas, texture = groundTe
       if (bank < 0.6 + noise(x, z, 4, 4) * 0.9) tones = TONES.sand, pick = grain * 2;
       if ([[1.1, 0], [-1.1, 0], [0, 1.1], [0, -1.1]].some(([dx, dz]) => landAt(x + dx, z + dz) === LAKE)) tones = TONES.sand, pick = grain * 2;
       const kind = landAt(x, z);
-      if (kind === ROCK) tones = TONES.stone, pick = grain * 2;
+      if (kind === ROCK || pitAt(x, z)) tones = TONES.stone, pick = grain * 2;
       const rise = heightAt(x, z);
       if (rise > 0.1 && !shade[j * wide + i]) {
         const crown = rise > HILL_HEIGHT - 0.15;
@@ -7232,6 +7731,281 @@ function createBear(x, z) {
   scene.add(group);
   bear.id = nextId++;
   bears.push(bear);
+}
+
+// ---------- Deer ----------
+// Herds graze and wander. A hit sends the herd running; two arrows from a villager bring one down, and it leaves meat to gather.
+// They are handled like bears (the host moves them, friends are told), but never fight.
+const DEER_S = 0.075;                                  // one cube of the deer
+const deerShapes = new Map();
+const deerMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+const DEER_FUR = [0xb07a45, 0xa97242, 0xb8824b], DEER_BACK = [0x8a5a30, 0x935f34], DEER_BELLY = [0xe6d3ae, 0xdcc7a0], DEER_RUMP = [0xf3e8d0, 0xece0c6];
+const DEER_LEG = [0xa06c3c, 0x976535], DEER_SHIN = [0x6e4727, 0x65401f], DEER_HOOF = 0x211812, DEER_NOSE = 0x2a2220, DEER_EYE = 0x15110e;
+const DEER_EAR = [0xb07a45, 0x9d6a3b], DEER_EARIN = 0xdfb892, DEER_HORN = [0xd9c9a0, 0xcdb98a, 0xe2d4ae];
+const HIND_HIP = 0.42, HIND_HOCK = -0.38;
+const deerMix = (list, a, b, c) => list[Math.floor(hash(a, b, c) * list.length)];
+const deerFill = (set, x0, x1, y0, y1, z0, z1, colour) => {
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) set(x, y, z, typeof colour === 'function' ? colour(x, y, z) : colour);
+};
+// A part is built in whole-deer cube coordinates and hangs from a pivot, so it can turn there
+function deerLimb(parent, parentAt, at, key, build) {
+  const pivot = new THREE.Group(), S = DEER_S;
+  pivot.position.set((at[0] - parentAt[0]) * S, (at[1] - parentAt[1]) * S, (at[2] - parentAt[2]) * S);
+  if (build) {
+    if (!deerShapes.has(key)) deerShapes.set(key, voxelShape(build, S));
+    const mesh = new THREE.Mesh(deerShapes.get(key), deerMaterial);
+    mesh.position.set(-at[0] * S, -at[1] * S, -at[2] * S);
+    pivot.add(mesh);
+  }
+  parent.add(pivot);
+  return pivot;
+}
+function deerRig(stag) {
+  const root = new THREE.Group(), R = {}, B = [0, 11, 0], S = DEER_S;
+  const F = deerFill;
+  R.body = deerLimb(root, [0, 0, 0], B, 'body', set => {
+    F(set, -1, 1, 9, 14, -7, 6, (x, y, z) => y === 14 ? deerMix(DEER_BACK, x, z, 1) : y === 9 ? deerMix(DEER_BELLY, x, z, 2) : y === 10 && Math.abs(x) < 1 ? deerMix(DEER_BELLY, x, z, 3) : deerMix(DEER_FUR, x, y * 3 + z, 4));
+    F(set, -1, 1, 10, 13, -7, -7, (x, y) => deerMix(DEER_RUMP, x, y, 5));
+    F(set, -1, 1, 13, 13, -6, -6, (x, y) => deerMix(DEER_RUMP, x, y, 6));
+    F(set, -1, 1, 9, 12, 6, 6, (x, y) => y < 11 ? deerMix(DEER_BELLY, x, y, 7) : deerMix(DEER_FUR, x, y, 8));
+    for (const [x, y, z] of [[-1, 12, -2], [1, 11, 1], [-1, 11, 3], [1, 13, -4]]) set(x, y, z, 0xc99358);
+  });
+  R.legs = {};
+  for (const [name, x, z, hind] of [['FL', -1, 4, false], ['FR', 1, 4, false], ['BL', -1, -5, true], ['BR', 1, -5, true]]) {
+    const hip = deerLimb(R.body, B, [x, 9, z], `hip ${x} ${z}`, set => {
+      F(set, x, x, 8, 10, z - 1, z + 1, (X, Y, Z) => deerMix(DEER_LEG, X, Y + Z, 9));
+      F(set, x, x, 5, 7, z, z, (X, Y) => deerMix(DEER_LEG, X, Y, 21));
+    });
+    const knee = deerLimb(hip, [x, 9, z], [x, 5, z], `knee ${x} ${z}`, set => F(set, x, x, 1, 4, z, z, (X, Y) => deerMix(DEER_SHIN, X, Y, 10)));
+    const hoof = deerLimb(knee, [x, 5, z], [x, 1, z + 0.5], `hoof ${x} ${z}`, set => F(set, x, x, 0, 0, z, z + 1, DEER_HOOF));
+    if (hind) hip.position.y -= 0.34 * S;
+    R.legs[name] = { hip, knee, hoof, hind };
+  }
+  const shoulder = [0, 13, 5];
+  R.neck = deerLimb(R.body, B, shoulder, 'neck', set => {
+    for (const [y0, y1, z0, z1, w] of [[12, 15, 4, 6, 1], [15, 17, 5, 7, 1], [17, 19, 6, 8, 0], [19, 21, 7, 9, 0]]) {
+      F(set, -w, w, y0, y1, z0, z1, (x, y, z) => y < 15 && z > 5 ? deerMix(DEER_FUR, x, y, 11) : y < 18 ? deerMix(DEER_FUR, x, z, 12) : deerMix(DEER_LEG, x, y, 13));
+    }
+    F(set, 0, 0, 14, 18, 7, 8, (x, y, z) => deerMix(DEER_BELLY, y, z, 14));
+  });
+  const headAt = [0, 20, 8];
+  R.head = deerLimb(R.neck, shoulder, headAt, 'head', set => {
+    F(set, -1, 1, 19, 22, 8, 11, (x, y, z) => deerMix(DEER_LEG, x, y + z, 15));
+    F(set, 0, 0, 19, 20, 12, 14, (x, y, z) => deerMix(DEER_LEG, y, z, 16));
+    F(set, 0, 0, 19, 19, 14, 14, DEER_NOSE);
+    F(set, 0, 0, 18, 18, 12, 13, (x, y, z) => deerMix(DEER_BELLY, y, z, 17));
+    set(-1, 21, 10, DEER_EYE); set(1, 21, 10, DEER_EYE);
+    set(0, 20, 14, DEER_NOSE);
+  });
+  for (const s of [-1, 1]) {
+    R['ear' + s] = deerLimb(R.head, headAt, [s * 1.5, 22, 9], `ear ${s}`, set => {
+      F(set, s * 2, s * 2, 22, 24, 8, 9, (x, y, z) => z === 9 && y < 24 ? DEER_EARIN : deerMix(DEER_EAR, x, y, 19));
+    });
+  }
+  if (stag) {
+    R.antlers = deerLimb(R.head, headAt, [0, 22, 9], 'antlers', set => {
+      for (const s of [-1, 1]) {
+        const beam = [[1, 22, 9], [1, 23, 9], [1, 24, 8], [2, 25, 8], [2, 26, 8], [2, 27, 7], [3, 28, 7], [3, 29, 7], [3, 30, 7]];
+        const tines = [[1, 23, 10], [1, 24, 11], [2, 26, 9], [2, 27, 10], [3, 28, 8], [4, 29, 7], [4, 30, 7], [3, 31, 6], [2, 29, 8]];
+        for (const [x, y, z] of [...beam, ...tines]) set(s * x, y, z, deerMix(DEER_HORN, x * s, y, z));
+      }
+    });
+  }
+  R.tail = deerLimb(R.body, B, [0, 14, -7], 'tail', set => { F(set, 0, 0, 12, 14, -9, -8, (x, y, z) => deerMix(DEER_RUMP, y, z, 20)); set(0, 11, -8, 0xcfc2a6); });
+  R.bodyY = B[1] * S;
+  return { root, R };
+}
+
+function createDeer(x, z, stag = Math.random() < 0.4, force = false) {
+  if (!force && heightAt(x, z) > 0.3) return null;
+  const { root, R } = deerRig(stag);
+  const deer = { type: 'bear', deer: stag ? 2 : 1, ...STATS.deer, maxHp: STATS.deer.hp, group: root, path: [], best: Infinity,
+    stuck: 0, cooldown: 0, target: null, repath: 0, home: new THREE.Vector2(x, z), idle: Math.random() * 8, muzzleParts: [], deerRig: R, clock: Math.random() * 40 };
+  root.traverse(part => { part.userData.bear = deer; });
+  root.rotation.order = 'YXZ';
+  root.rotation.y = Math.random() * Math.PI * 2;
+  deer.healthBar = createHealthBar(1.7);
+  root.add(deer.healthBar);
+  root.position.set(x, 0, z);
+  scene.add(root);
+  deer.id = nextId++;
+  bears.push(deer);
+  return deer;
+}
+
+const deerEase = (value, goal, rate) => value + (goal - value) * Math.min(1, rate);
+// Every screen works the gait out from how fast the deer is moving: grazing, standing, alert, walking or running
+function poseDeer(v, dt, speed) {
+  const R = v.deerRig, L = R.legs, t = v.clock += dt, k = Math.min(1, dt * 7);
+  const run = speed > 2.4, walk = !run && speed > 0.25;
+  const pose = v.dpose ??= { neck: 0.2, head: 0, pitch: 0, bob: 0, yaw: 0 };
+  v.dphase = (v.dphase ?? 0) + speed * dt * (run ? 2.0 : 4.7);
+  const phase = v.dphase;
+  const cycle = (t * 0.5 + (v.id ?? 0) * 3.1) % 24;
+  const mode = run ? 'run' : walk ? 'walk' : cycle < 13 ? 'graze' : cycle < 19 ? 'idle' : 'alert';
+  const target = { neck: 0.15, head: 0, pitch: 0, bob: 0, yaw: 0 };
+  const legs = { FL: [0, 0], FR: [0, 0], BL: [0, 0], BR: [0, 0] };
+  let earSpread = [0.55, 0.55], earTurn = 0, tailGoal = 0.1, chew = 0;
+  if (mode === 'idle') {
+    target.neck = 0.12 + Math.sin(t * 0.9) * 0.03;
+    target.yaw = Math.sin(t * 0.45) * 0.55;
+    tailGoal = Math.sin(t * 3) * 0.25 * (Math.sin(t * 0.7) > 0.85 ? 1 : 0.1);
+    if (Math.sin(t * 1.3) > 0.93) earSpread[0] = 0.1;
+    if (Math.sin(t * 1.1 + 2) > 0.95) earSpread[1] = 0.1;
+  } else if (mode === 'walk') {
+    const pair = p => ({ hip: Math.sin(p) * 0.5, knee: Math.max(0, -Math.cos(p)) * 0.85 });
+    const a = pair(phase), b = pair(phase + Math.PI);
+    legs.FL = [a.hip, a.knee]; legs.BR = [a.hip * 0.9, a.knee * 1.1];
+    legs.FR = [b.hip, b.knee]; legs.BL = [b.hip * 0.9, b.knee * 1.1];
+    target.bob = Math.abs(Math.sin(phase)) * 0.02;
+    target.pitch = Math.sin(phase * 2) * 0.02;
+    target.neck = 0.1 + Math.sin(phase * 2 + 1) * 0.07;
+    target.head = Math.sin(phase * 2 + 2) * 0.1;
+    tailGoal = Math.sin(phase) * 0.15;
+  } else if (mode === 'run') {
+    const leg = p => [Math.sin(p) * 0.95, Math.max(0, -Math.cos(p) + 0.1) * 1.25];
+    legs.FL = leg(phase); legs.FR = leg(phase + 0.35); legs.BL = leg(phase - 1.5); legs.BR = leg(phase - 1.85);
+    target.bob = Math.max(0, Math.sin(phase - 0.4)) * 0.13;
+    target.pitch = Math.sin(phase - 0.9) * 0.1;
+    target.neck = 0.62 + Math.sin(phase - 0.4) * 0.1;
+    target.head = -0.35 + Math.sin(phase) * 0.06;
+    tailGoal = -0.9;
+    earSpread = [0.2, 0.2]; earTurn = -0.5;
+  } else if (mode === 'graze') {
+    target.neck = 1.62 + Math.sin(t * 0.9) * 0.04;
+    target.head = 0.55;
+    target.pitch = 0.05;
+    chew = Math.sin(t * 11) * 0.05;
+    tailGoal = Math.sin(t * 2.3) * 0.3 * (Math.sin(t * 0.6) > 0.3 ? 1 : 0.15);
+    if (Math.sin(t * 1.9) > 0.9) earSpread[0] = 0.15;
+    if (Math.sin(t * 1.5 + 1) > 0.92) earSpread[1] = 0.15;
+  } else {
+    target.neck = -0.18 + Math.sin(t * 1.2) * 0.015;
+    target.head = -0.08;
+    target.yaw = Math.sin(t * 0.8) > 0.6 ? 0.4 : Math.sin(t * 0.8) < -0.6 ? -0.4 : 0;
+    earSpread = [0.35, 0.35]; earTurn = 0.55;
+    tailGoal = -1.15;
+    const c = (t % 3.2) / 3.2, stamp = c < 0.3 ? Math.sin(c / 0.3 * Math.PI * 3) : 0;
+    legs.FR = [-0.35 + (c < 0.3 ? -0.25 : 0), c < 0.3 ? 0.9 + stamp * 0.3 : 0];
+    target.pitch = -0.03;
+  }
+  for (const key in pose) pose[key] = deerEase(pose[key], target[key], k);
+  R.body.position.y = R.bodyY + pose.bob;
+  R.body.rotation.x = pose.pitch;
+  R.neck.rotation.set(pose.neck, pose.yaw, 0);
+  R.head.rotation.set(pose.head + chew, 0, 0);
+  R.tail.rotation.set(deerEase(R.tail.rotation.x, tailGoal, k), Math.sin(t * 5) * (mode === 'idle' || mode === 'graze' ? 0.18 : 0.05), 0);
+  const quick = walk || run ? 1 : k;
+  for (const name in legs) {
+    const leg = L[name], [hip, knee] = legs[name];
+    const goal = leg.hind ? [HIND_HIP + hip, HIND_HOCK - knee * 0.9] : [hip, knee];
+    leg.hip.rotation.x = deerEase(leg.hip.rotation.x, goal[0], quick);
+    leg.knee.rotation.x = deerEase(leg.knee.rotation.x, goal[1], quick);
+    leg.hoof.rotation.x = -(leg.hip.rotation.x + leg.knee.rotation.x) * (leg.hind ? 0.85 : 0.5);
+  }
+  [-1, 1].forEach((s, i) => {
+    const ear = R['ear' + s];
+    ear.rotation.z = deerEase(ear.rotation.z, s * earSpread[i], k * 2);
+    ear.rotation.x = deerEase(ear.rotation.x, earTurn, k * 2);
+  });
+}
+
+// ---------- Hunting ----------
+// A hit sends the herd running away from whoever shot
+function scareDeer(deer, from) {
+  const p = deer.group.position;
+  for (const d of bears) {
+    if (!d.deer || d.fleeing && d !== deer) continue;
+    if (d !== deer && Math.hypot(d.group.position.x - p.x, d.group.position.z - p.z) > DEER_HERD) continue;
+    d.scareFrom = { x: from.x, z: from.z };
+    d.alarm = true;
+  }
+}
+function runFrom(deer) {
+  const p = deer.group.position, from = deer.scareFrom ?? { x: p.x + 1, z: p.z }, limit = MAP_SIZE / 2 - 3;
+  const away = Math.atan2(p.x - from.x, p.z - from.z);
+  for (const turn of [0, 0.5, -0.5, 1, -1, 1.6, -1.6]) {
+    const a = away + turn + (Math.random() - 0.5) * 0.3;
+    const x = THREE.MathUtils.clamp(p.x + Math.sin(a) * DEER_RUN, -limit, limit), z = THREE.MathUtils.clamp(p.z + Math.cos(a) * DEER_RUN, -limit, limit);
+    if (rough(x, z, 0.8)) continue;
+    deer.fleeing = true;
+    walkTo(deer, new THREE.Vector2(x, z));
+    deer.home.set(x, z);
+    return;
+  }
+}
+function updateDeer(dt) {
+  for (const d of bears) {
+    if (!d.deer) continue;
+    if (!d.alarm) {                                         // a hunter creeping up spooks it too
+      const p = d.group.position, hunter = units.find(u => u.target === d && Math.hypot(u.group.position.x - p.x, u.group.position.z - p.z) < DEER_SPOOK);
+      if (hunter) scareDeer(d, hunter.group.position);
+    }
+    if (d.alarm) {
+      d.alarm = false;
+      runFrom(d);
+    }
+    if (d.fleeing && !d.path.length) d.fleeing = false;
+  }
+}
+
+// What is left lying where a deer fell: its meat, for villagers to gather
+function createCarcass(x, z) {
+  const { root, R } = deerRig(hash(Math.round(x), Math.round(z), 78) < 0.5);
+  R.neck.rotation.set(0.5, 0.3, 0);
+  R.head.rotation.x = 0.3;
+  R.legs.FL.hip.rotation.x = 0.7; R.legs.FR.hip.rotation.x = 0.4; R.legs.FL.knee.rotation.x = 0.5; R.legs.FR.knee.rotation.x = 0.8;
+  R.legs.BL.hip.rotation.x = 1.1; R.legs.BR.hip.rotation.x = 0.9; R.legs.BL.knee.rotation.x = -0.6; R.legs.BR.knee.rotation.x = -0.2;
+  R.body.position.y = R.bodyY;
+  const lying = new THREE.Group();
+  lying.add(root);
+  root.rotation.z = Math.PI / 2;
+  root.position.set(R.bodyY * 0.78, 0.1, 0);
+  const group = new THREE.Group();
+  group.add(lying);
+  group.rotation.y = hash(Math.round(x * 3), Math.round(z * 3), 79) * Math.PI * 2;
+  group.position.set(x, heightAt(x, z), z);
+  scene.add(group);
+  treeGrid = null;
+  navGrids = {};
+  const node = { kind: 'food', meat: true, group, x, z, radius: 0.9, left: DEER_FOOD, max: DEER_FOOD, id: nextId++ };
+  nodes.push(node);
+  return node;
+}
+
+// Deer in herds, near every town but not by it, and more further out
+function placeDeer() {
+  const herd = (cx, cz) => {
+    const count = 3 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < count; i++) {
+      const x = cx + (Math.random() - 0.5) * 5, z = cz + (Math.random() - 0.5) * 5;
+      if (!rough(x, z, 0.8)) createDeer(x, z);
+    }
+  };
+  for (const start of STARTS) {
+    for (const [dx, dz] of [[16, -19], [-27, 21]]) {
+      const [x, z] = nearStart(start, dx, dz);
+      if (!rough(x, z, 1.5)) { herd(x, z); break; }              // one herd near each town
+    }
+  }
+  const wanted = Math.max(2, Math.round(HEART / 90)), limit = HEART / 2 - 10;
+  for (let made = 0, tries = 0; made < wanted && tries < 80; tries++) {
+    const x = (Math.random() * 2 - 1) * limit, z = (Math.random() * 2 - 1) * limit;
+    if (rough(x, z, 1.5) || STARTS.some(s => Math.hypot(s.x - x, s.z - z) < 30)) continue;
+    herd(x, z);
+    made++;
+  }
+}
+
+// The villager takes a bow out to hunt, put away again afterwards
+function huntBow(v) {
+  if (v.huntBow) return v.huntBow;
+  const bow = joint(v.rig.arms[0], -0.02, -0.45, 0.12);
+  for (const [w, h, d, y, z2] of [[0.08, 0.6, 0.08, 0, 0], [0.08, 0.3, 0.08, 0.4, -0.08], [0.08, 0.3, 0.08, -0.4, -0.08]]) part(bow, w, h, d, 0xc08a45, 0, y, z2);
+  part(bow, 0.02, 1.05, 0.02, 0xeeeeee, 0, 0, -0.14);
+  v.huntArrow = part(bow, 0.05, 0.05, 0.6, 0xf5e6b8, 0, 0, 0.1);
+  v.huntArrow.visible = false;
+  return v.huntBow = bow;
 }
 
 // The same number around every start area, none close to a town
@@ -7942,6 +8716,11 @@ function withSeed(seed, work) {
   try { return work(); } finally { Math.random = real; }
 }
 
+// Trees, ruins and bears keep off the cliffs while the world is being made
+function scenically(work) {
+  scenic = true;
+  try { work(); } finally { scenic = false; }
+}
 // The world is made in steps, each with its own stream of random numbers so changing one never
 // reshuffles the others. `layout` is the size of a roomy map, or 0 for the small one.
 function worldSteps(size, terrain, layout, seed = null) {
@@ -7978,13 +8757,13 @@ function worldSteps(size, terrain, layout, seed = null) {
     }],
     ['Raising mountains, lakes and hills', () => shapeLand(terrain)],
     // a friend joining an engine map gets the host's trees, ruins and bears with the first update, so makes none
-    ['Growing forests and resources', () => { if (!ENGINE.given) growNature(); }],
-    ['Placing ruins, relics and trading posts', () => { if (!ENGINE.given) { placeSites(); placeGiant(); placeBears(); } }],
+    ['Growing forests and resources', () => scenically(() => { if (!ENGINE.given) growNature(); })],
+    ['Placing ruins, relics and trading posts', () => scenically(() => { if (!ENGINE.given) { placeSites(); placeGiant(); placeBears(); placeDeer(); } })],
     ['Painting the ground', () => {
       navGrids = {};
       scuffs.length = 0;
       paintGround();
-      scatterScenery();
+      scenically(scatterScenery);
     }],
   ];
 }
@@ -8163,9 +8942,14 @@ function openCells(side) {
   const trees = treeCells();
   for (let at = 0; at < open.length; at++) open[at] = footing[at] === 2 && !trees[at] ? 1 : 0;
   for (const b of buildings) {                        // finished, lowered bridges carry people over the river
-    if (b.type !== 'bridge' || b.progress < 1 || b.raised) continue;
+    if (b.type !== 'bridge' || b.progress < 1 || b.raised || b.rope) continue;
     if (b.vertical) around(b, BRIDGE_WIDTH / 2 - UNIT_RADIUS + 0.01, b.span / 2, at => { if (footing[at]) open[at] = 1; });
     else around(b, half * 2, BRIDGE_WIDTH / 2 - UNIT_RADIUS + 0.01, at => { if (footing[at]) open[at] = 1; });
+  }
+  for (const b of buildings) {                          // a rope bridge opens its deck and the cliff top at each end
+    if (!b.rope || b.progress < 1) continue;
+    const r = b.rope, long = r.span / 2 + ROPE_ANCHOR - UNIT_RADIUS + 0.01, wide = ROPE_WIDTH / 2 - UNIT_RADIUS + 0.01;
+    around(b, r.axis === 'h' ? long : wide, r.axis === 'h' ? wide : long, at => { open[at] = 1; });
   }
   for (const b of buildings) {
     if (b.type === 'bridge' || (b.type === 'gate' && friendly(b, side))) continue;
@@ -8568,8 +9352,10 @@ function updateFormations(dt) {
 function buildWith(workers, building) {
   if (building.spots) {
     workers.forEach((v, i) => {
-      const west = v.group.position.x < riverX(building.z);
-      const near = building.spots.filter(spot => (spot.x < building.x) === west);
+      const here = v.group.position;
+      const near = building.rope                                   // a rope bridge: the end that is closer
+        ? (() => { const ends = building.spots.slice(0, 3), others = building.spots.slice(3), d = list => Math.hypot(list[1].x - here.x, list[1].y - here.z); return d(ends) <= d(others) ? ends : others; })()
+        : building.spots.filter(spot => (spot.x < building.x) === (here.x < riverX(building.z)));
       v.job = building;
       v.board = v.farm = null;
       v.gather = null;
@@ -8578,7 +9364,7 @@ function buildWith(workers, building) {
     });
     return;
   }
-  const d = building.half + UNIT_RADIUS + CORNER_MARGIN;
+  const d = building.half + UNIT_RADIUS + CORNER_MARGIN + 1;         // builders may stand a little way off
   const offsets = [0, -building.half * 0.6, building.half * 0.6];
   const spots = offsets.flatMap(o => [[o, d], [-d, o], [d, o], [o, -d]])
     .map(([x, z]) => new THREE.Vector2(building.x + x, building.z + z));
@@ -8808,11 +9594,52 @@ function freeSlot(v, farm) {
     .reduce((best, i) => best === undefined || away(i) < away(best) ? i : best, undefined) ?? 0;
 }
 
+// Work a villager can take up by himself: a building waiting to be finished, a farm or mill with a free place, or a source to gather from.
+// It looks round (cx, cz) and never further than WORK_REACH, and only at what the villager can really walk to.
+const WORK_REACH = 25;
+function nearbyWork(v, cx, cz, want = ['site', 'farm', 'node'], type = null) {
+  if (v.type !== 'villager') return null;
+  const pos = v.group.position;
+  let best = null;
+  const take = (kind, target, x, z, reachable, extra = 0) => {
+    const score = Math.hypot(x - cx, z - cz) + extra;
+    if (score <= WORK_REACH + extra && (!best || score < best.score) && reachable()) best = { kind, target, score };
+  };
+  if (want.includes('site')) {
+    for (const b of buildings) {
+      if (b.owner !== v.owner || b.progress >= 1) continue;
+      const aside = Math.atan2(pos.x - b.x, pos.z - b.z), r = b.half + 1.2;
+      take('site', b, b.x, b.z, () => b.spots ? b.spots.some(s => joinsGround(v, s.x, s.y)) : joinsGround(v, b.x + Math.sin(aside) * r, b.z + Math.cos(aside) * r),
+        units.filter(u => u.job === b).length * 4);        // rather one that has few builders
+    }
+  }
+  if (want.includes('farm')) {
+    for (const b of buildings) {
+      if (b.owner !== v.owner || b.progress < 1 || !WORKPLACES[b.type] || (type && b.type !== type) || farmers(b).length >= COTTON_WORKERS) continue;
+      take('farm', b, b.x, b.z, () => joinsGround(v, b.x, b.z + b.half + 1));
+    }
+  }
+  if (want.includes('node')) {
+    for (const n of nodes) {
+      if (n.fish || n.left <= 0) continue;
+      take('node', n, n.x, n.z, () => joinsGround(v, n.x, n.z + n.radius + 0.7));
+    }
+  }
+  return best;
+}
+function startWork(v, work) {
+  if (work.kind === 'site') buildWith([v], work.target);
+  else if (work.kind === 'farm') assignFarm([v], work.target);
+  else gather([v], work.target);
+}
+
 function assignFarm(list, farm) {
   let turnedAway = 0;
   for (const v of list) {
     if (v.farm === farm) continue;
     if (farmers(farm).length >= COTTON_WORKERS) {
+      const other = nearbyWork(v, farm.x, farm.z, ['farm'], farm.type);       // full: another of the same sort close by
+      if (other && other.target !== farm) { assignFarm([v], other.target); continue; }
       turnedAway++;
       halt(v);
       continue;
@@ -8992,7 +9819,7 @@ function takePlace(v) {
   v.perch = gatherPlace(v, node);
   if (v.perch) return;
   const near = n => Math.hypot(n.x - node.x, n.z - node.z);
-  for (const next of nodes.filter(n => n !== node && n.kind === node.kind && !n.fish && near(n) < 16).sort((a, b) => near(a) - near(b))) {
+  for (const next of nodes.filter(n => n !== node && n.kind === node.kind && !n.fish && near(n) < WORK_REACH).sort((a, b) => near(a) - near(b))) {
     const place = gatherPlace(v, next);
     if (place) { v.gather = next; v.perch = place; return; }
   }
@@ -9010,7 +9837,7 @@ function updateGathering(dt) {
     if (v.gather.left <= 0) {
       const old = v.gather;
       const distance = n => Math.hypot(n.x - old.x, n.z - old.z);
-      const next = nodes.filter(n => n.kind === old.kind && n.fish === old.fish && distance(n) < (n.fish ? 40 : 16))
+      const next = nodes.filter(n => n.kind === old.kind && n.fish === old.fish && distance(n) < (n.fish ? 40 : WORK_REACH))
           .sort((a, b) => distance(a) - distance(b))[0];
       if (next) v.gather = next;
       else if (!v.cargo.amount) { v.gather = null; continue; }
@@ -9087,7 +9914,10 @@ function updateTools(dt) {
     // Walking with something: the load shows in place of the tool
     const carried = !v.working && !v.hammering && !v.farm && v.cargo.amount > 0 ? v.cargo.kind : null;
     const held = v.gather?.kind === 'metal' ? 'gold' : v.gather?.kind;          // metal is dug with the same pick
-    const kind = v.hammering ? 'hammer' : v.farm && v.working ? 'farm' : carried ? (carried === 'food' ? 'food' : null) : held;
+    const hunting = v.type === 'villager' && Boolean(v.target?.deer);
+    if (hunting) huntBow(v).visible = true;
+    else if (v.huntBow) v.huntBow.visible = false;
+    const kind = hunting ? null : v.hammering ? 'hammer' : v.farm && v.working ? 'farm' : carried ? (carried === 'food' ? 'food' : null) : held;
     for (const name of ['wood', 'gold', 'food', 'farm', 'hammer']) v.tools[name].visible = name === kind;
     for (const name in v.tools.load) v.tools.load[name].visible = name === carried;
     v.tools.berries.visible = v.cargo.amount > 0;
@@ -9115,13 +9945,14 @@ const childrenAt = (v, ...indices) => indices.map(i => v.group.children[i]);
 function poseStrike(v, p) {
   const t = p === null ? 0 : lunge(p), up = p === null ? 0 : lift(p);
   const arms = v.rig?.arms ?? v.mount?.arms;
-  if (v.gear?.bow) {                                          // archers, on foot or horseback
+  const bowGear = v.huntBow?.visible ? { bow: v.huntBow, arrow: v.huntArrow } : v.gear;       // a hunting villager has one too
+  if (bowGear?.bow) {                                         // archers, on foot or horseback
     if (p !== null) {
       arms[0].rotation.x = -1.55 * up;
       arms[1].rotation.x = -1.55 * up * (p < 0.5 ? 1 - p * 1.4 : 0.3);      // drawing the string back
     }
-    v.gear.bow.rotation.x = -arms[0].rotation.x;                            // the bow stays upright
-    v.gear.arrow.visible = p !== null && p < 0.5;
+    bowGear.bow.rotation.x = -arms[0].rotation.x;                           // the bow stays upright
+    bowGear.arrow.visible = p !== null && p < 0.5;
   } else if (v.mount) {                                       // the horse surges in behind the lance
     if (p !== null) {
       arms[1].rotation.x = -0.15 - 0.8 * t;
@@ -9168,6 +9999,8 @@ const corpses = [];
 const FALL_TIME = 0.4, LIE_TIME = 1.4, SINK_TIME = 1.2;
 
 function fall(v) {
+  discUnits.delete(v);
+  plainUnit(v);                                              // a body on the ground is drawn on its own                                      // its team disc goes at once
   if (!v.group.visible) return scene.remove(v.group);       // nobody saw
   v.healthBar.visible = false;
   if (v.horses) v.horses.visible = false;
@@ -9348,6 +10181,7 @@ function updateAnimations(dt) {
     if (v.rig) posePerson(v, swing);
     else if (v.mount) poseHorse(v, dt);
     else if (v.giant) poseGiant(v, dt);
+    else if (v.deer) poseDeer(v, dt, moved < 2 ? moved / dt : 0);
     else if (v.guard) poseGuard(v, swing);
     else if (v.paws) v.paws.forEach((leg, i) => { leg.rotation.x = swing * (i % 3 === 0 ? 0.5 : -0.5); });
     if (v.wheels && walking) for (const wheel of v.wheels) wheel.rotation.x += moved / wheel.radius * (v.hitched ? -1 : 1);
@@ -9421,9 +10255,10 @@ function activity(v) {
   if (v.shift > 0) return v.hitched ? 'Hitching the horses' : 'Setting up to fire';
   if (v.board) return 'Going inside';
   if (v.farm && !v.target) return WORKPLACES[v.farm.type]?.[v.path.length ? 'going' : 'doing'];
-  if (v.target) return v.target.half ? 'Battering' : 'Fighting';
+  if (v.target) return v.target.half ? 'Battering' : v.target.deer ? 'Hunting' : 'Fighting';
   if (v.gather) {
     if (v.gather.fish) return 'Fishing';
+    if (v.gather.meat) return 'Butchering a deer';
     return { wood: 'Chopping wood', gold: 'Mining gold', metal: 'Mining metal', food: 'Picking berries' }[v.gather.kind];
   }
   if (v.job) return 'Building';
@@ -9647,6 +10482,10 @@ function placementSpot(e) {
   // A dock snaps to the bank when the mouse is near the river
   const offset = hit.point.x - riverX(z);
   if (placing === 'dock' && Math.abs(offset) < RIVER_HALF + 8) x = dockX(Math.sign(offset) || -1, z);
+  if (placing === 'bridge') {
+    const rope = ropeAt(hit.point.x, hit.point.z);             // over a ravine it snaps to the way across
+    if (rope) return { x: rope.x, z: rope.z };
+  }
   if (placing === 'bridge' && Math.abs(hit.point.x - riverX(hit.point.z)) > RIVER_HALF + 2 && streamNear(hit.point.x, hit.point.z, 7)) {
     const across = Math.round(hit.point.x), span = streamSpanAt(across, hit.point.z);       // over a branch: north to south
     if (span) return { x: across, z: span.z };
@@ -9714,7 +10553,11 @@ function updateGhost() {
   if (!spot) return;
   ghost.position.set(spot.x, heightAt(spot.x, spot.z) + 0.75, spot.z);
   if (placing === 'bridge') {
-    if (bridgeAxis(spot.x, spot.z) === 'v') ghost.scale.set(BRIDGE_WIDTH, 0.6, streamSpanAt(spot.x, spot.z)?.length ?? 8);
+    const rope = ropeAt(spot.x, spot.z), long = rope ? rope.span + ROPE_ANCHOR * 2 : 0;
+    if (rope) {
+      ghost.position.y = rope.top + 0.6;
+      ghost.scale.set(rope.axis === 'h' ? long : ROPE_WIDTH, 0.4, rope.axis === 'h' ? ROPE_WIDTH : long);
+    } else if (bridgeAxis(spot.x, spot.z) === 'v') ghost.scale.set(BRIDGE_WIDTH, 0.6, streamSpanAt(spot.x, spot.z)?.length ?? 8);
     else ghost.scale.set(bridgeSpan(spot.z).length, 0.6, BRIDGE_WIDTH);
   }
   let ok = explored(spot.x, spot.z) && canPlace(placing, spot.x, spot.z) && !missing(COSTS[placing]).length;
@@ -9770,7 +10613,7 @@ function updateStatus() {
   const done = type => buildings.filter(b => b.owner === me && b.type === type && b.progress >= 1).length;
   document.getElementById('status').textContent =
     `Selected: ${count} \u00b7 Population: ${popUsed()}/${popCap()} \u00b7 Villagers: ${total('villager')} \u00b7 Soldiers: ${total('soldier')} \u00b7 Archers: ${total('archer') + total('musketeer')} \u00b7 Cavalry: ${total('horseman') + total('horseArcher') + total('knight')} \u00b7 Siege: ${total('cannon') + total('culverin') + total('ram')} \u00b7 Boats: ${total('boat') + total('warboat')} \u00b7 ` +
-    `Houses: ${done('house')} \u00b7 Mills: ${done('mill')} \u00b7 Barracks: ${done('barracks')} \u00b7 Bears: ${bears.filter(b => !b.guard).length}`;
+    `Houses: ${done('house')} \u00b7 Mills: ${done('mill')} \u00b7 Barracks: ${done('barracks')} \u00b7 Bears: ${bears.filter(b => !b.guard && !b.deer).length}`;
 
   for (const button of menu.children) {
     const ready = activeBuilding?.progress >= 1 && activeBuilding.owner === me ? activeBuilding.type : null;
@@ -10159,7 +11002,7 @@ function updateSupport(building, dt) {
     const fort = building.type === 'fortress';
     building.cooldown = Math.max(0, building.cooldown - dt);
     if (building.cooldown) return;
-    const prey = nearestFoe(building, building.x, building.z, building.range) ?? bears.find(bear =>
+    const prey = nearestFoe(building, building.x, building.z, building.range) ?? bears.find(bear => !bear.deer &&
       Math.hypot(bear.group.position.x - building.x, bear.group.position.z - building.z) <= building.range);
     if (!prey) return;
     building.cooldown = building.reload;
@@ -10433,7 +11276,7 @@ function followRally(unit, rally) {
   // A used-up source: take another of the same sort close by
   if (node && !nodes.includes(node)) {
     node = nodes.find(n => n.kind === node.kind && n.fish === node.fish &&
-      Math.hypot(n.x - node.x, n.z - node.z) < 12);
+      Math.hypot(n.x - node.x, n.z - node.z) < WORK_REACH);
   }
 
   const { foe } = rally;
@@ -10443,7 +11286,11 @@ function followRally(unit, rally) {
   } else if (bear && bears.includes(bear) && unit.damage) attack([unit], bear);
   else if (site && site.progress < 1 && buildings.includes(site) && unit.type === 'villager') buildWith([unit], site);
   else if (node && (node.fish ? unit.type === 'boat' : unit.type === 'villager')) gather([unit], node);
-  else walkTo(unit, point.clone());
+  else if (unit.type === 'villager' && !node) {            // a rally point on open ground: the closest work to it
+    const work = nearbyWork(unit, point.x, point.y);
+    if (work) startWork(unit, work);
+    else walkTo(unit, point.clone());
+  } else walkTo(unit, point.clone());
 }
 
 function updateFlag() {
@@ -11321,6 +12168,16 @@ function paintMapLand() {
     paint.fillStyle = kind === ROCK ? '#8d8a80' : '#2f7fc1';
     paint.fillRect(onMinimap(x), onMinimap(z), BLOCK * scale + 0.5, BLOCK * scale + 0.5);
   });
+  for (const c of cliffs) {
+    if (!seen((c.x0 + c.x1) / 2, (c.z0 + c.z1) / 2)) continue;
+    paint.fillStyle = '#85827a';
+    paint.fillRect(onMinimap(c.x0), onMinimap(c.z0), (c.x1 - c.x0) * scale, (c.z1 - c.z0) * scale);
+  }
+  for (const r of ravines) {
+    if (!seen((r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2)) continue;
+    paint.fillStyle = '#3f3d36';
+    paint.fillRect(onMinimap(r.x0), onMinimap(r.z0), (r.x1 - r.x0) * scale, (r.z1 - r.z0) * scale);
+  }
   if (streamMask) {
     paint.fillStyle = '#2f7fc1';
     for (let j = 0; j < streamSide; j += 2) for (let i = 0; i < streamSide; i += 2) {
@@ -11403,7 +12260,7 @@ function drawMinimap(dt) {
     if (hero) dot(x, z, 4.5, '#ffd23c');
     dot(x, z, hero ? 3 : 2.5, colour(u.owner.color));
   }
-  for (const bear of bears) if (bear.group.visible) dot(bear.group.position.x, bear.group.position.z, 2, bear.guard ? '#e0a020' : '#5a3418');
+  for (const bear of bears) if (bear.group.visible) dot(bear.group.position.x, bear.group.position.z, 2, bear.guard ? '#e0a020' : bear.deer ? '#c9a46a' : '#5a3418');
   for (const cart of carts) if (cart.group.visible) dot(cart.group.position.x, cart.group.position.z, 3, '#ffffff');
 
   mapPaint.strokeStyle = '#fff';
@@ -11515,6 +12372,13 @@ function answer(victim, attacker) {
 
 function damage(victim, attacker) {
   if (victim.type === 'cart') return;                  // the trade wagon cannot be hurt
+  if (victim.deer) {                                    // deer never fight back: they run, and the herd with them
+    const from = attacker.group?.position ?? { x: attacker.x, z: attacker.z };
+    victim.hp -= attacker.type === 'villager' ? HUNT_DAMAGE : Math.max(HUNT_DAMAGE * 0.4, (attacker.damage ?? 0) * 2);
+    scareDeer(victim, from);
+    if (victim.hp <= 0) die(victim);
+    return;
+  }
   if (isEnemy(victim, attacker)) {
     warn(victim.owner);
     answer(victim, attacker);
@@ -11528,7 +12392,7 @@ function damage(victim, attacker) {
   if (!attacker.half && attacker.group) {                // a shove away from whatever hit it; a kill sends it flying
     const here = victim.group.position, there = attacker.group.position;
     const away = Math.hypot(here.x - there.x, here.z - there.z) || 1;
-    const shove = (victim.hp <= 0 ? 0.6 : attackKind(attacker.type) === 'siege' ? 0.45 : 0.12) / (victim.radius > 0.7 ? 2 : 1);
+    const shove = attacker.type === 'cannon' ? (victim.hp <= 0 ? 0.6 : 0.45) / (victim.radius > 0.7 ? 2 : 1) : 0;   // only the cannon knocks people back
     here.x += (here.x - there.x) / away * shove;
     here.z += (here.z - there.z) / away * shove;
   }
@@ -11557,7 +12421,14 @@ function die(victim) {
   const list = victim.type === 'bear' ? bears : units;
   if (!list.includes(victim)) return;
   list.splice(list.indexOf(victim), 1);
-  fall(victim);
+  if (victim.deer) {                                    // no falling over: it lies there as meat
+    scene.remove(victim.group);
+    if (!guest) {
+      const hunters = units.filter(u => u.type === 'villager' && u.target === victim);
+      const meat = createCarcass(victim.group.position.x, victim.group.position.z);
+      if (hunters.length) gather(hunters, meat);        // the hunters start on it at once
+    }
+  } else fall(victim);
   if (victim.type === 'discoverer') {
     victim.owner.heroBack = HERO_RETURN;
     tell(victim.owner, `Your Discoverer has fallen. Back in ${HERO_RETURN} seconds`);
@@ -11707,7 +12578,7 @@ function circle(v, spot) {
 function approach(v) {
   const from = v.group.position, to = v.target.group.position;
   const half = v.target.half;
-  if (v.range) {
+  if (v.range || rangeOf(v)) {
     const reach = half ? half + UNIT_RADIUS + CORNER_MARGIN : 0;     // head for the nearest side
     v.claim = null;
     return walkTo(v, new THREE.Vector2(THREE.MathUtils.clamp(from.x, to.x - reach, to.x + reach),
@@ -11789,7 +12660,7 @@ function strike(v) {
   const victim = v.aim;
   if (v.hp <= 0 || !alive(v) || v.target !== victim || !alive(victim)) return;
   if (v.type === 'discoverer' && heroClose(v, victim)) damage(victim, v);
-  else if (v.range) shoot(v, victim);
+  else if (v.range || rangeOf(v)) shoot(v, victim);
   else if (v.giant) slam(v, victim);
   else damage(victim, v);
 }
@@ -11860,10 +12731,11 @@ function wander(dt) {
   const limit = MAP_SIZE / 2 - 1;
   for (const bear of bears) {
     if (bear.guard || bear.target || bear.path.length || (bear.idle -= dt) > 0) continue;
-    bear.idle = 1 + Math.random() * 4;
+    bear.idle = bear.deer ? 6 + Math.random() * 14 : 1 + Math.random() * 4;       // deer spend most of their time grazing
+    const spread = bear.deer ? 7 : 10;
     walkTo(bear, new THREE.Vector2(
-      bear.home.x + (Math.random() - 0.5) * 10,
-      bear.home.y + (Math.random() - 0.5) * 10
+      bear.home.x + (Math.random() - 0.5) * spread,
+      bear.home.y + (Math.random() - 0.5) * spread
     ).clampScalar(-limit, limit));
   }
 }
@@ -11888,7 +12760,7 @@ function updateVillagers(dt) {
     const dx = next.x - pos.x, dz = next.y - pos.z;
     const dist = Math.hypot(dx, dz);
     // Bears stroll until something angers them
-    const step = (v.type === 'bear' && !v.guard && !v.target ? 1.5
+    const step = (v.deer ? (v.fleeing ? v.speed : DEER_WALK) : v.type === 'bear' && !v.guard && !v.target ? 1.5
       : isGun(v) ? (v.hitched ? Math.min(v.speed * GUN_HITCHED, (!v.target && v.groupSpeed) || Infinity) : v.speed * GUN_PUSH)
       : v.target ? v.speed : v.groupSpeed ?? v.speed) * dt;
 
@@ -11979,8 +12851,8 @@ function updateBuildings(dt) {
     }
     // Every villager on this job and close enough speeds it up
     const close = ({ x, z }) => b.spots
-      ? b.spots.some(spot => Math.hypot(x - spot.x, z - spot.y) < 2.5)
-      : Math.max(Math.abs(x - b.x), Math.abs(z - b.z)) - b.half < 1.5;
+      ? b.spots.some(spot => Math.hypot(x - spot.x, z - spot.y) < 3.5)
+      : Math.max(Math.abs(x - b.x), Math.abs(z - b.z)) - b.half < 2.8;
     const workers = units.filter(v => v.job === b && !v.path.length && close(v.group.position));
     if (!workers.length) continue;
 
@@ -11999,6 +12871,11 @@ function updateBuildings(dt) {
       for (const v of finished) v.job = null;
       startNextJobs(finished);
       if (WORKPLACES[b.type]) assignFarm(finished.filter(v => !v.job), b);
+      for (const v of finished) {                       // nothing queued: the next building waiting close by
+        if (v.job || v.farm || !units.includes(v)) continue;
+        const next = nearbyWork(v, v.group.position.x, v.group.position.z, ['site']);
+        if (next) startWork(v, next);
+      }
       updateStatus();
     }
   }
@@ -12166,6 +13043,7 @@ function validateWorld() {
       discard(heartLand);
       hillMeshes.length = 0;
       drawLand(heartBox(), heartLand);
+      drawCliffs(heartLand);
     }
   }
   footing = null;
@@ -12590,7 +13468,7 @@ function think(brain) {
 // ---------- Online ----------
 // The host's browser runs the only real game. It sends everyone the state of the world,
 // and friends send back the same commands a local player gives.
-const NET_VERSION = 41;                          // both sides must run the same copy of the game
+const NET_VERSION = 43;                          // both sides must run the same copy of the game
 const GAME_ID = 'empire-of-age-';
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';      // nothing that looks like something else
 const SEND_EVERY = 1 / 15;
@@ -12857,7 +13735,7 @@ function fromHost(data, fail) {
 // ---------- The world, as messages ----------
 const round = n => Math.round(n * 100) / 100;
 const ref = item => item?.id ?? 0;
-const nodeEntry = n => [n.id, n.kind, n.fish ? 1 : 0, n.x, n.z, n.left, n.max];
+const nodeEntry = n => [n.id, n.kind, n.fish ? 1 : 0, n.x, n.z, n.left, n.max, n.meat ? 1 : 0];
 
 // Each list in the world is made of rows that start with the thing's number. For every friend the host
 // remembers what it last sent them: new rows go whole, changed ones as [number, place, value, ...].
@@ -12935,7 +13813,7 @@ function snapshot() {
       ref(v.job), ref(v.gather), ref(v.target), ref(v.board), ref(v.farm), v.cargo.kind, v.cargo.amount,
       v.damage, v.siege ?? 0, v.speed, round(v.cooldown ?? 0), v.swings ?? 0, v.hitched ? 1 : 0, round(v.shift ?? 0)]),
     bears: bears.map(b => [b.id, round(b.group.position.x), round(b.group.position.z), round(b.group.rotation.y),
-      round(b.hp), b.path.length ? 1 : 0, ref(b.target), b.swings ?? 0, b.guard ?? 0, b.guard ? b.home.x : 0, b.guard ? b.home.y : 0]),
+      round(b.hp), b.path.length ? 1 : 0, ref(b.target), b.swings ?? 0, b.guard ?? 0, b.guard ? b.home.x : 0, b.guard ? b.home.y : 0, b.deer ?? 0]),
     shots: shots.splice(0),
     sites: sites.map(siteEntry),
     carts: carts.map(cartEntry),
@@ -13019,10 +13897,11 @@ function applyState(state) {
     scene.remove(node.group);
     (treeGrid = null, navGrids = {}, nodes).splice(nodes.indexOf(node), 1);
   }
-  for (const [id, kind, fish, x, z, left, max] of state.nodes.changed) {
+  for (const [id, kind, fish, x, z, left, max, meat] of state.nodes.changed) {
     let node = nodeById.get(id);
     if (!node) {
       if (fish) createFish(x, z);
+      else if (meat) createCarcass(x, z);
       else createNode(kind, x, z);
       node = nodes.at(-1);
       node.id = id;
@@ -13085,12 +13964,14 @@ function applyState(state) {
   const bearById = new Map(bears.map(b => [b.id, b]));
   const living = new Set(state.bears.map(entry => entry[0]));
   for (const bear of bears.filter(b => !living.has(b.id))) {
-    fall(bear);
+    if (bear.deer) scene.remove(bear.group);
+    else fall(bear);
     bears.splice(bears.indexOf(bear), 1);
   }
-  for (const [id, x, z, , , , , , guard, homeX, homeZ] of state.bears) {
+  for (const [id, x, z, , , , , , guard, homeX, homeZ, deer] of state.bears) {
     if (bearById.has(id)) continue;
     if (guard) createGuard(homeX, homeZ, guard).group.position.set(x, 0, z);
+    else if (deer) createDeer(x, z, deer === 2, true);
     else createBear(x, z);
     const bear = bears.at(-1);
     bear.id = id;
@@ -13189,6 +14070,7 @@ updateStatus();
 // Everything that changes the game. Only the host runs this.
 function simulate(dt) {
   wander(dt);
+  updateDeer(dt);
   updateGuards(dt);
   updateGuns(dt);
   updateSnipes(dt);
@@ -13320,6 +14202,7 @@ function outlineHidden() {
   renderer.getDrawingBufferSize(bufferSize);
   if (hidden.width !== bufferSize.x || hidden.height !== bufferSize.y) hidden.setSize(bufferSize.x, bufferSize.y);
 
+  for (const thing of own) for (const { mesh } of thing.inst ?? []) mesh.visible = true;     // drawn by themselves for this
   rockPass.children = [...rockMeshes];
   ownPass.children = own.map(thing => thing.group);
   const alpha = renderer.getClearAlpha();
@@ -13332,6 +14215,7 @@ function outlineHidden() {
   camera.layers.set(OWN_LAYER);                  // leaves out the discs and rings
   renderer.render(ownPass, camera);
   camera.layers.set(0);
+  for (const thing of own) for (const { mesh } of thing.inst ?? []) mesh.visible = false;
   renderer.setRenderTarget(null);
   renderer.setClearAlpha(alpha);
   const width = lowGraphics ? 0.6 : 2 * renderer.getPixelRatio();
@@ -13389,6 +14273,8 @@ function standIns() {
 }
 
 function drawThroughGlasses() {
+  updateDiscs();
+  updateInstances();
   const on = glasses && started && !gallery && !lab;
   document.getElementById('glassesFrame').hidden = !on;
   renderer.info.autoReset = !on;                    // the meter counts both drawings
@@ -13449,7 +14335,7 @@ function applyGraphics() {
   scene.traverse(part => { for (const material of [part.material].flat()) if (material) material.needsUpdate = true; });
   natureNow = lowGraphics ? 'old' : savedNature();
   rockCubes.value = natureNow === 'voxel' ? 1 : 0;
-  for (const node of nodes) if (!node.fish) dressNode(node.group.children[0], node.kind, node.x, node.z);
+  for (const node of nodes) if (!node.fish && !node.meat) dressNode(node.group.children[0], node.kind, node.x, node.z);
   cleared = '';
   scatterScenery();
   for (const [i, area] of grown) {                        // and the squares opened since the start
