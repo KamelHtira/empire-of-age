@@ -13,9 +13,9 @@ const GATE_MAX = 3;            // widest gate, in wall blocks
 const FOOT = ['villager', 'soldier', 'archer', 'musketeer', 'discoverer'];
 const HERO_RETURN = 60;         // seconds before a fallen Discoverer is back
 const BEAR_COUNT = 12;
-const POP_COST = { giant: 10, discoverer: 0, boat: 1, warboat: 2, horseman: 2, horseArcher: 2, knight: 2, cannon: 5, culverin: 5, ram: 3 };
-const TRAINS = { dock: ['boat', 'warboat'], townCenter: ['villager'], barracks: ['soldier', 'archer'],
-  stable: ['horseman', 'horseArcher'], workshop: ['cannon', 'culverin', 'ram'] };
+const POP_COST = { giant: 10, discoverer: 0, boat: 1, warboat: 2, horseman: 2, horseArcher: 2, knight: 4, cannon: 5, culverin: 5, ram: 3 };
+const TRAINS = { dock: ['boat', 'warboat'], townCenter: ['villager', 'scout'], barracks: ['soldier', 'archer', 'musketeer'],
+  stable: ['horseman', 'horseArcher', 'knight'], workshop: ['cannon', 'culverin', 'ram'] };
 // Things a building does at once, without training anything
 // Blacksmith upgrades, one unit type each. 'damage' and 'hp' grow by UPGRADE.
 const UPGRADES = {
@@ -48,13 +48,20 @@ const UPGRADES = {
   fortressGuns: { name: 'Fortress: cannon turrets (2/2)', building: true, needs: 'fortressKeep', cost: { wood: 180, gold: 160 } },
   mineBraces: { name: 'Mine: timber braces', building: true, cost: { wood: 150, gold: 80 } },
   drawbridge: { name: 'New bridges: drawbridge', building: true, cost: { wood: 120, gold: 60 } },
+
+  // Researched at the library, for everyone
+  libCarry: { name: 'Library: baskets and packs', library: true, cost: { wood: 100, gold: 60 } },
+  libMaps: { name: 'Library: maps and spyglasses', library: true, cost: { wood: 80, gold: 80 } },
+  libHunting: { name: 'Library: hunting lore', library: true, cost: { food: 100, gold: 60 } },
+  libDrill: { name: 'Library: drill manuals', library: true, cost: { food: 150, gold: 120 } },
+  libScholars: { name: 'Library: scholars', library: true, cost: { food: 250, gold: 200 } },
 };
 const CAPACITY = { warboat: 10, mine: 10, tower: 10, fortress: 20, townCenter: Infinity };
 const ACTIONS = { market: ['sellWood', 'sellFood'] };
 const SALE_GOLD = 40;           // gold for selling 100 wood or food
 const UPGRADE = 1.10;           // each blacksmith upgrade adds a tenth
 const SPEED_UP = 1.15;
-const UPGRADE_NOTES = { millPlough: ' (+15% food)', millSails: ' (+15% food)', cottonGin: ' (+25% gold)', towerHeight: ' (+3 range)', towerArrows: ' (shoots twice)',
+const UPGRADE_NOTES = { libCarry: ' (carry 50% more)', libMaps: ' (+2 sight)', libHunting: ' (+25% meat)', libDrill: ' (train 20% faster)', libScholars: ' (ages 25% faster)', millPlough: ' (+15% food)', millSails: ' (+15% food)', cottonGin: ' (+25% gold)', towerHeight: ' (+3 range)', towerArrows: ' (shoots twice)',
   towerFire: ' (burning arrows)', fortressKeep: ' (+3 range)', fortressGuns: ' (cannon fire)', stoneWall: ' (tougher walls)', drawbridge: ' (bridges can be raised)', mineBraces: ' (wood per villager 0.1 \u2192 0.05/s)' };
 const TOWER = { range: 11, damage: 3.6, reload: 1.2 };
 const FORTRESS = { range: 14, damage: 6.3, reload: 1.2 };
@@ -63,7 +70,7 @@ const HEAL_RATE = 4;            // health per second
 const BRIDGE_WIDTH = 4;         // two rows of river blocks
 const UNIT_NAMES = { villager: 'Villager (V)', soldier: 'Soldier (T)', archer: 'Archer (R)', boat: 'Fishing boat (G)', warboat: 'War boat (T)',
   horseman: 'Horseman (Z)', horseArcher: 'Horse archer (X)', cannon: 'Cannon (C)',
-  culverin: 'Long cannon (Z)', ram: 'Battering ram (X)' };
+  culverin: 'Long cannon (Z)', ram: 'Battering ram (X)', musketeer: 'Musketeer (C)', knight: 'Knight (C)', scout: 'Scout (C)' };
 const START_STOCK = { gold: 100, food: 200, wood: 100, metal: 100, xp: 0 };
 const SHIPMENTS = {
   shipKnights: { name: 'Shipment: 2 knights', unit: 'knight', count: 2, xp: 60, gold: 250 },
@@ -92,6 +99,8 @@ const COSTS = {
   tower: { wood: 80, gold: 30 },
   lighthouse: { wood: 150, gold: 80 },
   healer: { wood: 90, gold: 30 },
+  huntingLodge: { wood: 100 },
+  library: { wood: 150, gold: 80 },
   sellWood: { wood: 100 },
   sellFood: { food: 100 },
   toggle: {},
@@ -109,6 +118,9 @@ const COSTS = {
   horseman: { food: 110, gold: 110 },
   horseArcher: { food: 70, wood: 70, gold: 100 },
   cannon: { wood: 50, gold: 150, metal: 300 },
+  scout: { gold: 75 },
+  musketeer: { food: 60, gold: 180, metal: 80 },            // also arrives by shipment
+  knight: { food: 250, gold: 350, metal: 200 },             // very expensive, and four people's room
 };
 // The town center climbs through these; 'cost' and 'time' are for reaching that age
 const AGES = [
@@ -123,7 +135,8 @@ const AGE_OF = {
   stable: 3, blacksmith: 3, healer: 3, horseman: 3, horseArcher: 3, stoneWall: 3, warboat: 2,
   boatTwin: 4, boatSails: 4, towerFire: 4, millSails: 4,
   fortress: 3, fortressKeep: 3, fortressGuns: 4, culverin: 4, ram: 4, culverinWeapon: 4, ramWeapon: 4,
-  workshop: 4, cannon: 4, cannonWeapon: 4, cannonArmour: 4, drawbridge: 4, mineBraces: 3,
+  workshop: 4, musketeer: 4, knight: 4, cannon: 4, cannonWeapon: 4, cannonArmour: 4, drawbridge: 4, mineBraces: 3,
+  library: 3, libCarry: 3, libMaps: 3, libHunting: 3, libDrill: 3, libScholars: 4,
 };
 // How hard each attacker hits a building, against its normal attack
 const BUILDING_BITE = { giant: 3, cannon: 1.5, culverin: 0.5, warboat: 0.5 };
@@ -139,6 +152,7 @@ const MILL_RATE = 0.35;          // food per second for each worker
 const MILL_SPOTS = [[-3.8, -3.6], [-2.4, -3.6], [2.4, -3.6], [3.8, -3.6], [-3.8, 3.6], [-2.4, 3.6], [2.4, 3.6], [3.8, 3.6],
   [0, -4.2], [0, 4.2]];
 const CARRY = 10;               // how much a villager carries per trip
+const carryOf = v => v.owner.upgrades.has('libCarry') ? CARRY * 1.5 : CARRY;
 const GATHER_RATE = 0.7;          // resources per second
 const STATS = {
   villager: { hp: 40, damage: 0.5, speed: UNIT_SPEED, radius: BODY_RADIUS },
@@ -150,7 +164,8 @@ const STATS = {
   warboat: { hp: 180, damage: 6, speed: 7.2, radius: 1, range: 9 },      // fights and carries
   horseman: { hp: 165, damage: 7.2, reach: 1.9, speed: 7.8, radius: 0.5 },
   horseArcher: { hp: 105, damage: 3.6, speed: 7.4, radius: 0.5, range: 7 },
-  knight: { hp: 330, damage: 12, reach: 1.9, speed: 7.2, radius: 0.5 },                              // shipment only
+  scout: { hp: 60, damage: 2, reach: 1.4, speed: 9, radius: 0.45 },                      // fast and light: made to find things, not to fight
+  knight: { hp: 330, damage: 12, reach: 1.9, speed: 7.2, radius: 0.5 },                              // from the stable (very expensive) or by shipment
   musketeer: { hp: 105, damage: 8.1, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10, reload: 2 },
   // Slow and fragile, but hits hard from far away and hurts everything near the hit
   cannon: { hp: 60, damage: 18, speed: 3.25, radius: 0.65, range: 14, reload: 4, splash: 2.5 },
@@ -170,7 +185,7 @@ const STATS = {
 // Cannon balls and rams ('siege') ignore it. A hit always does at least 0.3.
 const ARMOR = {
   villager: { melee: 0, pierce: 0 }, soldier: { melee: 4, pierce: 2 }, archer: { melee: 0, pierce: 0 },
-  horseman: { melee: 2, pierce: 4 }, horseArcher: { melee: 0, pierce: 2 }, knight: { melee: 6, pierce: 6 },
+  scout: { melee: 0, pierce: 1 }, horseman: { melee: 2, pierce: 4 }, horseArcher: { melee: 0, pierce: 2 }, knight: { melee: 6, pierce: 6 },
   musketeer: { melee: 0, pierce: 2 }, discoverer: { melee: 4, pierce: 4 }, bear: { melee: 2, pierce: 0 },
   warboat: { melee: 4, pierce: 6 }, cannon: { melee: 0, pierce: 0 }, culverin: { melee: 0, pierce: 0 },
   ram: { melee: 0, pierce: 16 }, boat: { melee: 0, pierce: 0 },
@@ -180,7 +195,7 @@ const ATTACK_KIND = { archer: 'pierce', horseArcher: 'pierce', musketeer: 'pierc
 const ARMOR_SCALE = 0.3;         // damage was cut to 30%, so armor is too
 const ATTACK_COOLDOWN = 2;      // seconds between hits
 // Who has the edge on whom: every kind of attacker has a multiplier against each kind of victim (1 when not listed)
-const GROUPS = { walking: ['soldier', 'archer', 'musketeer', 'villager', 'discoverer'], horse: ['horseman', 'horseArcher', 'knight'],
+const GROUPS = { walking: ['soldier', 'archer', 'musketeer', 'villager', 'discoverer'], horse: ['scout', 'horseman', 'horseArcher', 'knight'],
   gun: ['cannon', 'culverin'], archers: ['archer', 'musketeer'], soldiers: ['soldier'], rams: ['ram'] };
 const MATCHUPS = {
   soldier: { other: 1, rules: [['horse', 1.5]] },
@@ -199,7 +214,7 @@ const HELP_RANGE = 8;           // idle fighters this close come to a friend's a
 const WINDUP = 0.3;             // from the start of a swing to the moment it lands
 const GIANT_COST = { food: 2000 };
 const SWING_TIME = WINDUP * 2;
-const TRAIN_TIMES = { villager: 10, soldier: 14, archer: 12, horseman: 18, horseArcher: 20, boat: 14, warboat: 24, cannon: 36, culverin: 40, ram: 30 };
+const TRAIN_TIMES = { villager: 10, scout: 12, soldier: 14, archer: 12, musketeer: 22, knight: 30, horseman: 18, horseArcher: 20, boat: 14, warboat: 24, cannon: 36, culverin: 40, ram: 30 };
 const MAX_QUEUE = 5;
 const BUILDING_GAP = 0;        // buildings may stand edge to edge
 const BUILDINGS = {
@@ -221,13 +236,15 @@ const BUILDINGS = {
   blacksmith: { size: 4, buildTime: 14 },
   tower: { size: 2, buildTime: 12 },
   healer: { size: 3, buildTime: 12 },
+  huntingLodge: { size: 5, buildTime: 12 },
+  library: { size: 7, buildTime: 24 },
   fortress: { size: 8, buildTime: 40 },
   barracks: { size: 5, buildTime: 16 },
 };
 // How much battering each building takes
 const BUILDING_HP = { townCenter: 1500, fortress: 2000, house: 200, mill: 250, barracks: 400, dock: 300, wall: 300,
   gate: 300, lumberCamp: 200, miningCamp: 200, mine: 400, market: 300, cottonFarm: 300, bridge: 400, stable: 400, workshop: 400,
-  blacksmith: 350, tower: 500, healer: 250, lighthouse: 450 };
+  blacksmith: 350, tower: 500, healer: 250, lighthouse: 450, huntingLodge: 250, library: 600 };
 const ARROW_SPEED = 22;
 // How steady each shooter's aim is; it drops with distance and against a target on the move
 const ACCURACY = { archer: 0.95, horseArcher: 0.8, musketeer: 0.95, warboat: 0.8 };

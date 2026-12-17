@@ -152,7 +152,8 @@ let fogged = false;                             // the lobby's fog of war settin
 const memory = new Map();                       // things seen before -> a frozen copy while out of sight
 let fogClock = 0;
 
-const SIGHT = { discoverer: 16, villager: 9, soldier: 10, archer: 11, horseman: 12, horseArcher: 12, knight: 12, musketeer: 12, boat: 10, warboat: 12,
+const unitSight = u => SIGHT[u.type] + (u.owner.upgrades?.has('libMaps') ? 2 : 0);
+const SIGHT = { discoverer: 16, scout: 15, villager: 9, soldier: 10, archer: 11, horseman: 12, horseArcher: 12, knight: 12, musketeer: 12, boat: 10, warboat: 12,
   cannon: 10, culverin: 13, ram: 7 };
 function sightOf(b) {
   const high = heightAt(b.x, b.z) > 1;
@@ -169,7 +170,7 @@ function baseSight(b) {
 
 // Is any unit or building of this team watching the spot? (The host asks before firing.)
 const teamSees = (team, x, z) =>
-  units.some(u => u.owner.team === team && Math.hypot(u.group.position.x - x, u.group.position.z - z) <= SIGHT[u.type] + (onHigh(u) ? HIGH_SIGHT : 0)) ||
+  units.some(u => u.owner.team === team && Math.hypot(u.group.position.x - x, u.group.position.z - z) <= unitSight(u) + (onHigh(u) ? HIGH_SIGHT : 0)) ||
   buildings.some(b => b.owner.team === team && Math.hypot(b.x - x, b.z - z) <= sightOf(b));
 
 const fogIndex = (x, z) => {
@@ -185,7 +186,7 @@ const known = item => item.group.visible || Boolean(memory.get(item));
 function lookAround() {
   for (let i = 0; i < fogPixels.length; i += 4) if (fogPixels[i] === FOG_CLEAR) fogPixels[i] = FOG_DIM;
   const eyes = [
-    ...units.filter(u => u.owner.team === me.team).map(u => [u.group.position.x, u.group.position.z, SIGHT[u.type] + (onHigh(u) ? HIGH_SIGHT : 0)]),
+    ...units.filter(u => u.owner.team === me.team).map(u => [u.group.position.x, u.group.position.z, unitSight(u) + (onHigh(u) ? HIGH_SIGHT : 0)]),
     ...buildings.filter(b => b.owner.team === me.team).map(b => [b.x, b.z, sightOf(b)]),
   ];
   const half = MAP_SIZE / 2;
@@ -853,7 +854,12 @@ addEventListener('keydown', e => {
     queue('horseArcher');
     queue('ram');
   }
-  if (e.code === 'KeyC') queue('cannon');
+  if (e.code === 'KeyC') {
+    queue('cannon');
+    queue('scout');
+    queue('musketeer');
+    queue('knight');
+  }
   if (e.code === 'Enter') {
     e.preventDefault();
     issue({ type: 'bell' });

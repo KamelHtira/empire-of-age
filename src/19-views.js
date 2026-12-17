@@ -238,7 +238,7 @@ showGraphicsChoice();
 // Every building and every design of it, standing on the ground as it would in a game
 let gallery = null;                             // { items, chosen } while it is open
 const GALLERY_TYPES = ['house', 'mill', 'townCenter', 'barracks', 'lumberCamp', 'miningCamp', 'market', 'stable',
-  'workshop', 'blacksmith', 'tower', 'healer', 'cottonFarm', 'fortress', 'dock', 'mine', 'lighthouse'];
+  'workshop', 'blacksmith', 'tower', 'healer', 'huntingLodge', 'library', 'cottonFarm', 'fortress', 'dock', 'mine', 'lighthouse'];
 
 const titleOf = type => (menu.querySelector(`[data-build="${type}"] span`)?.textContent ??
   menu.querySelector(`[data-build="${type}"]`)?.textContent ?? type).split(/[\n(]/)[0].trim();

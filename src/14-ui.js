@@ -4,9 +4,10 @@ const statsPanel = document.getElementById('stats');
 const BUILDING_NAMES = { fortress: 'Fortress', townCenter: 'Town center', house: 'House', mill: 'Mill',
   barracks: 'Barracks', dock: 'Dock', wall: 'Wall', gate: 'Gate',
   lumberCamp: 'Lumber camp', miningCamp: 'Mining camp', mine: 'Mine', market: 'Market', cottonFarm: 'Cotton farm', bridge: 'Bridge', stable: 'Stable',
-  workshop: 'Siege workshop', blacksmith: 'Blacksmith', tower: 'Watchtower', healer: "Healer's hut", lighthouse: 'Lighthouse' };
+  workshop: 'Siege workshop', blacksmith: 'Blacksmith', tower: 'Watchtower', healer: "Healer's hut", lighthouse: 'Lighthouse', huntingLodge: 'Hunting lodge', library: 'Library' };
 const BUILDING_NOTES = { fortress: 'Shoots bears; people can shelter inside', lumberCamp: 'Villagers drop wood here', miningCamp: 'Villagers drop gold and metal here', mine: 'Send villagers inside to dig gold and iron; uses wood',
   market: `Sells 100 for ${SALE_GOLD} gold`, tower: 'Shoots bears that come close',
+  huntingLodge: 'Hunters drop meat here: +25% food', library: 'Research that helps everyone',
   healer: 'Heals units nearby', lighthouse: 'Sees far; twice the area from a hill' };
 const TITLES = { giant: 'War giant', discoverer: 'Discoverer', culverin: 'Long cannon', ram: 'Battering ram', villager: 'Villager', soldier: 'Soldier', archer: 'Archer', boat: 'Fishing boat', warboat: 'War boat',
   horseman: 'Horseman', horseArcher: 'Horse archer', cannon: 'Cannon', knight: 'Knight', musketeer: 'Musketeer' };
@@ -659,7 +660,7 @@ let smithTab = 'units';
 // In each chain only the next step shows; the last one stays once bought
 const smithList = (player = me) => Object.keys(UPGRADES).filter(key => {
   const upgrade = UPGRADES[key];
-  return Boolean(upgrade.building) === (smithTab === 'buildings') &&
+  return !upgrade.library && Boolean(upgrade.building) === (smithTab === 'buildings') &&
     (!upgrade.needs || player.upgrades.has(upgrade.needs)) &&
     !(player.upgrades.has(key) && Object.values(UPGRADES).some(next => next.needs === key));
 });
@@ -744,6 +745,7 @@ function dressBuilding(b) {
 const actionsFor = building => building?.owner === me ? [...specialActions(building), 'demolish'] : [];
 const specialActions = (building, player = me) => ({
   ...ACTIONS, blacksmith: smithList(player),
+  library: Object.keys(UPGRADES).filter(key => UPGRADES[key].library && !player.upgrades.has(key)),
   bridge: building?.draw ? ['toggle'] : [], tower: ['eject'], mine: ['eject'], fortress: ['eject'], townCenter: [...(player.age < AGES.length ? ['advance', 'eject'] : ['eject']), ...Object.keys(SHIPMENTS)], wall: ['makeGate'],
 })[building.type] ?? [];
 
@@ -783,7 +785,7 @@ function updateSupport(building, dt) {
 
 function updateTraining(building, dt) {
   if (!building.queue?.length) return;
-  building.trained += dt;
+  building.trained += dt * (building.owner.upgrades.has('libDrill') ? 1.2 : 1);
   if (building.trained >= trainTime(building.queue[0])) {
     building.trained = 0;
     const type = building.queue.shift();
@@ -848,7 +850,7 @@ function startAdvance(player) {
 function updateAge(dt) {
   for (const player of players) {
     if (player.advancing === null) continue;
-    player.advancing += dt;
+    player.advancing += dt * (player.upgrades.has('libScholars') ? 1.25 : 1);
     if (player.advancing < AGES[player.age].time) {
       if (player === me) updateAdvanceButton();
       continue;
@@ -913,7 +915,7 @@ function addMenuPictures() {
   };
   // A throwaway unit, wearing an upgrade if one is named
   const createUnit = { villager: createVillager, soldier: createSoldier, archer: createArcher, boat: createBoat,
-    horseman: createHorseman, horseArcher: createHorseArcher, cannon: createCannon, warboat: createWarBoat,
+    scout: createScout, horseman: createHorseman, horseArcher: createHorseArcher, cannon: createCannon, warboat: createWarBoat,
     culverin: createCulverin, ram: createRam, knight: createKnight, musketeer: createMusketeer, giant: createGiant,
     discoverer: createDiscoverer };
   const unit = (type, upgrade) => {
@@ -964,6 +966,19 @@ function addMenuPictures() {
     drawbridge: () => snap(createDrawbridge(8).group),
     mineBraces: () => snap(fromBoxes([[0.35, 2, 0.35, 0x8a6236, -0.9, 1, 0], [0.35, 2, 0.35, 0x8a6236, 0.9, 1, 0],
       [2.5, 0.35, 0.45, 0x6e4a28, 0, 2.15, 0], [1.45, 1.8, 0.2, 0x1d1a17, 0, 0.9, -0.15], [0.5, 0.3, 0.5, 0xf2c230, 0.3, 0.15, 0.4]]).group),
+    libCarry: () => snap(fromBoxes([[1.6, 0.9, 1.2, 0xc08a45, 0, 0.45, 0], [1.7, 0.15, 1.3, 0x8a6236, 0, 0.95, 0],
+      [0.15, 0.9, 0.15, 0x8a6236, -0.7, 1.4, 0.55], [0.15, 0.9, 0.15, 0x8a6236, 0.7, 1.4, 0.55], [1.55, 0.15, 0.15, 0x8a6236, 0, 1.85, 0.55],
+      [0.5, 0.4, 0.4, 0xd63b5b, -0.3, 1.2, 0.1], [0.5, 0.4, 0.4, 0xf2c230, 0.4, 1.2, 0.1]]).group),
+    libMaps: () => snap(fromBoxes([[2.2, 0.12, 1.5, 0xe9dfc0, 0, 0.2, 0], [0.2, 0.2, 1.6, 0x8a6236, -1.15, 0.25, 0], [0.2, 0.2, 1.6, 0x8a6236, 1.15, 0.25, 0],
+      [0.7, 0.14, 0.12, 0xc0392b, -0.3, 0.3, 0.2], [0.12, 0.14, 0.7, 0xc0392b, 0.2, 0.3, 0.1], [0.4, 0.14, 0.4, 0x3b5a7a, 0.6, 0.3, -0.3],
+      [0.3, 0.3, 1.8, 0x3a3d42, 0.3, 0.9, 0.5], [0.4, 0.4, 0.2, 0xf0c040, 0.3, 0.9, 1.5]]).group),
+    libHunting: () => snap(fromBoxes([[0.15, 1.8, 0.15, 0x8a6236, -0.9, 0.9, 0], [0.15, 0.15, 0.15, 0xe9dfc0, -0.9, 0.1, 0],
+      [0.15, 0.7, 0.15, 0x8a6236, -0.75, 1.9, 0], [0.15, 0.7, 0.15, 0x8a6236, -0.75, 0.2, 0], [0.05, 1.8, 0.05, 0xe9dfc0, -0.5, 0.9, 0],
+      [1.6, 0.1, 0.1, 0x6b4a2b, 0.3, 0.9, 0], [0.3, 0.2, 0.3, 0x9fb2c4, 1.2, 0.9, 0], [0.35, 0.15, 0.1, 0xc0392b, -0.4, 0.9, 0]]).group),
+    libDrill: () => snap(fromBoxes([[1.6, 0.3, 1.2, 0x2154ae, 0, 0.15, 0], [1.5, 0.3, 1.1, 0xe9dfc0, 0.05, 0.45, 0], [1.6, 0.3, 1.2, 0x9c3a30, 0, 0.75, 0],
+      [0.2, 0.9, 1.2, 0x6a4428, -0.8, 0.45, 0], [0.5, 0.1, 0.5, 0xf0c040, 0, 0.95, 0]]).group),
+    libScholars: () => snap(fromBoxes([[1.8, 0.3, 1.3, 0x6a4428, 0, 0.15, 0], [1.6, 0.3, 1.2, 0x2154ae, 0.05, 0.45, 0], [1.7, 0.3, 1.2, 0x9c3a30, -0.05, 0.75, 0],
+      [1.5, 0.3, 1.1, 0x5e9a3c, 0, 1.05, 0], [0.7, 0.7, 0.7, 0xf0c040, 0, 1.55, 0], [0.12, 0.5, 0.12, 0xf0c040, 0, 2.15, 0]]).group),
     post: () => snap(fromBoxes([[3.2, 0.3, 2.4, 0x8d8a80, 0, 0.15, 0], [2.8, 1.5, 1.8, 0xd8c39a, 0, 1.05, -0.1],
       [3.4, 0.35, 2.6, 0xb5482f, 0, 1.98, 0], [2.6, 0.35, 1.8, 0xc45538, 0, 2.32, 0], [1.2, 0.12, 0.7, 0xc9a04a, 0.5, 1.45, 1.1],
       [1.1, 0.5, 0.4, 0x8a6236, 0.5, 0.55, 1.1], [0.3, 0.2, 0.3, 0xf2c230, 0.2, 0.9, 1.1], [0.3, 0.2, 0.3, 0xe0486a, 0.7, 0.9, 1.1],

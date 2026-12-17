@@ -234,7 +234,7 @@ function voxelPerson(unit) {
 }
 
 // Horses get manes, socks and tack, and their riders faces and kit, in the same small blocks
-const VOXEL_RIDERS = ['horseman', 'horseArcher', 'knight'];
+const VOXEL_RIDERS = ['scout', 'horseman', 'horseArcher', 'knight'];
 function voxelRider(unit) {
   if (unit.voxel) return;
   unit.voxel = true;
@@ -267,7 +267,7 @@ function voxelRider(unit) {
   add(rider, 0.1, 0.08, 0.03, gold, 0, 0.05, 0.18);
   for (const x of [-0.39, 0.39]) add(rider, 0.22, 0.04, 0.12, iron, x, -0.51, 0.1);       // stirrups
   for (const arm of arms) {
-    add(arm, 0.2, 0.1, 0.25, knight ? steel : type === 'horseman' ? steel : DARK_GREEN, 0, 0.03, 0);
+    add(arm, 0.2, 0.1, 0.25, knight ? steel : type === 'horseman' ? steel : type === 'scout' ? 0x9a7a4a : DARK_GREEN, 0, 0.03, 0);
     add(arm, 0.17, 0.07, 0.22, knight ? iron : type === 'horseman' ? iron : 0x6b4a2b, 0, -0.27, 0);
   }
 
@@ -295,6 +295,15 @@ function voxelRider(unit) {
     }
     add(arms[0], 0.03, 0.4, 0.08, gold, -0.19, -0.24, 0.06);
     add(arms[0], 0.03, 0.08, 0.3, gold, -0.19, -0.18, 0.06);
+  } else if (type === 'scout') {                                                  // a light cap with a feather, a cloak and a satchel
+    add(rider, 0.42, 0.07, 0.42, 0x6b4a2b, 0, 0.9, 0);
+    add(rider, 0.3, 0.12, 0.3, 0x8a6236, 0, 0.99, 0);
+    add(rider, 0.05, 0.05, 0.3, 0xc0392b, 0.17, 1.08, -0.08);                     // the feather
+    add(rider, 0.4, 0.58, 0.05, 0x6f8a52, 0, 0.26, -0.2);                         // a green cloak
+    add(rider, 0.12, 0.5, 0.05, 0x8a6236, -0.17, 0.3, 0.17);                      // the satchel strap across the chest
+    add(body, 0.26, 0.24, 0.16, 0xc08a45, -0.38, 1.05, -0.45);                    // satchel on the horse
+    add(arms[1], 0.07, 0.07, 0.36, 0x3a3d42, 0, -0.28, 0.2);                      // a spyglass in the hand
+    add(arms[1], 0.1, 0.1, 0.08, 0xf0c040, 0, -0.28, 0.4);
   } else {
     add(rider, 0.48, 0.1, 0.24, DARK_GREEN, 0, 0.93, -0.1);                      // a deep hood and its point
     add(rider, 0.22, 0.11, 0.2, 0x2a6b3d, 0, 1.04, -0.13);
@@ -528,5 +537,5 @@ function bake(unit) {
   makeLod(unit);
   if (together) instanceUnit(unit, parents.filter(Boolean));
 }
-const INSTANCED = ['villager', 'soldier', 'archer', 'musketeer', 'horseman', 'horseArcher', 'knight'];     // drawn together (see below)
+const INSTANCED = ['villager', 'soldier', 'archer', 'musketeer', 'scout', 'horseman', 'horseArcher', 'knight'];     // drawn together (see below)
 

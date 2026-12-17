@@ -5,7 +5,10 @@ if (new URLSearchParams(location.search).has('debug')) {
   window.__debug = {
     THREE, scene, renderer, units, buildings, nodes, bears, players, cameraFocus,
     spawn, attack, damage, die, issue, placeBuilding, strengthen, simulate, updateArrows, updateCombat, updateVillagers, updateAnimations,
-    screenPosition, instPool, instUnits, discUnits, sharedShapes,
+    screenPosition, instPool, instUnits, discUnits, sharedShapes, selectBuilding, popUsed, popCap, updateTrainButton, updateStatus,
+    // Puts a building's art on the ground in front of the camera, for judging it (nothing else is made)
+    showModel(create, x, z) { const { group } = create(x, z, me); group.position.set(x, heightAt(x, z), z); scene.add(group); return group; },
+    createLodge, createLibrary,
     get me() { return me; },
     get discCount() { return discs ? discs.count : -1; },
     setDist: d => { cameraDistance = d; },

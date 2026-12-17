@@ -734,6 +734,17 @@ function createMusketeer(x, z) {
   return unit;
 }
 
+// Light and fast: a pale horse, no lance, a spyglass
+function createScout(x, z) {
+  const unit = createRider('scout', x, z, 0xd8c9a0, 0x6f8a52);
+  const { arms } = unit.mount;
+  const lance = joint(arms[1], 0.08, -0.36, 0.04);                  // nothing in it, but the strike pose moves one
+  unit.gear = { lance };
+  unit.healthBar.position.y -= 0.1;
+  belongTo(unit);
+  return unit;
+}
+
 function createHorseArcher(x, z) {
   const unit = createRider('horseArcher', x, z, 0xc9a06a, 0x2e7d46);
   const { rider, arms } = unit.mount;

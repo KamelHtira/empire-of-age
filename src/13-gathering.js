@@ -61,7 +61,7 @@ function dropOff(v) {
   const { x, z } = v.group.position;
   const accepts = buildings.filter(b => b.owner === v.owner && b.progress >= 1 && (v.water
     ? b.type === 'dock'
-    : b.type === 'townCenter' || { mill: ['food'], lumberCamp: ['wood'], miningCamp: ['gold', 'metal'] }[b.type]?.includes(v.cargo.kind)));
+    : b.type === 'townCenter' || (b.type === 'huntingLodge' ? Boolean(v.cargo.meat) : { mill: ['food'], lumberCamp: ['wood'], miningCamp: ['gold', 'metal'] }[b.type]?.includes(v.cargo.kind))));
   let best = null;
   for (const b of accepts) {
     const reach = b.half + UNIT_RADIUS + CORNER_MARGIN;
@@ -70,7 +70,7 @@ function dropOff(v) {
       THREE.MathUtils.clamp(z, b.z - reach, b.z + reach)
     );
     const distance = Math.hypot(spot.x - x, spot.y - z);
-    if (!best || distance < best.distance) best = { spot, distance };
+    if (!best || distance < best.distance) best = { spot, distance, building: b };
   }
   return best;
 }
@@ -139,12 +139,15 @@ function updateGathering(dt) {
     }
     const node = v.gather;
 
-    if (v.cargo.amount >= CARRY || node.left <= 0) {
+    if (v.cargo.amount >= carryOf(v) || node.left <= 0) {
       const drop = dropOff(v);
       if (!drop) continue;
       if (drop.distance < (v.water ? 2 : 0.6)) {
-        v.owner.stock[v.cargo.kind] += v.cargo.amount;
+        // Meat brought to a hunting lodge is worth a quarter more, and hunting lore adds another quarter
+        const bonus = v.cargo.meat ? (drop.building.type === 'huntingLodge' ? 0.25 : 0) + (v.owner.upgrades.has('libHunting') ? 0.25 : 0) : 0;
+        v.owner.stock[v.cargo.kind] += Math.round(v.cargo.amount * (1 + bonus));
         v.cargo.amount = 0;
+        v.cargo.meat = false;
         v.path = [];
         v.perch = null;
         showStock();
@@ -176,10 +179,11 @@ function updateGathering(dt) {
       v.working = true;
       v.work = (v.work ?? 0) + dt * GATHER_RATE * (v.owner.upgrades.has('tools') && v.type === 'villager' ? UPGRADE : 1);
       v.group.rotation.y = Math.atan2(dx, dz);
-      while (v.work >= 1 && node.left > 0 && v.cargo.amount < CARRY) {
+      while (v.work >= 1 && node.left > 0 && v.cargo.amount < carryOf(v)) {
         v.work -= 1;
         node.left -= 1;
         v.cargo.amount += 1;
+        v.cargo.meat = Boolean(node.meat);
       }
       node.group.scale.setScalar(0.5 + 0.5 * node.left / node.max);
       if (node.left <= 0) {

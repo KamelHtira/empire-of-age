@@ -622,15 +622,15 @@ function chapelModel() {
   k.roof('y', 3, 28, 8, 31, 20, 1.15, [6, 25, 10, 29]);
   k.walls(11, 20, 4, 11, 9, 32);                                            // bell tower
   k.door(13, 18, 4, 11);
-  k.pane(14, 17, 4, 18, 25, false, 25);
+  k.fill(14, 17, 4, 4, 18, 25, 0);                                          // a plain tall window, no cross of bars
+  k.fill(14, 17, 5, 5, 18, 25, 25);
+  k.fill(13, 18, 2, 3, 17, 17, k.stone);
   k.fill(11, 20, 4, 11, 33, 33, 7);
   for (const x of [11, 19]) for (const y of [4, 10]) k.fill(x, x + 1, y, y + 1, 34, 41, k.stone);
   k.fill(14, 17, 6, 9, 36, 39, 17);                                          // the bell
   k.fill(15, 16, 7, 8, 40, 41, 22);
   k.fill(10, 21, 3, 12, 42, 43, k.stone);
   k.spire(15.5, 7.5, 6.5, 44, 14);
-  k.fill(15, 16, 7, 7, 58, 65, 17);
-  k.fill(13, 18, 7, 7, 62, 63, 17);
   for (const x of [7, 22]) k.pane(x, x + 2, 10, 6, 15, false, x < 15 ? 25 : 26);
   for (const y of [15, 23]) {
     k.fill(6, 6, y, y + 2, 5, 15, (x, j, z) => z % 4 < 2 ? 25 : 14);
@@ -925,6 +925,119 @@ const createWatchtower = voxelBuilding(watchtowerModel, watchtowerExtras);
 const createSmithy = voxelBuilding(smithyModel);
 const createVoxelBarracks = voxelBuilding(barracksModel);
 const createChapel = voxelBuilding(chapelModel);
+
+// The hunting lodge: a log cabin with antlers over the door, a rack of drying pelts, a deer hung to bleed
+// and a stack of firewood. Its door looks forward like the others.
+function lodgeModel() {
+  const k = voxelKit(50, 40, 40);
+  const log = (x, y, z) => z % 3 === 2 ? 22 : (x + y) % 5 === 0 ? 28 : 27;      // round logs, dark between them
+  k.fill(13, 34, 10, 29, 0, 1, k.stone);                                       // a low stone footing
+  k.fill(14, 33, 11, 28, 2, 13, log);
+  for (const x of [12, 35]) for (const y of [9, 30]) k.fill(x, x + 1, y, y + 1, 2, 14, (i, j, z) => z % 3 === 2 ? 22 : 28);   // log ends standing out at the corners
+  for (let z = 4; z <= 12; z += 3) {                                           // log ends along the front and back
+    for (let x = 14; x <= 33; x += 4) { k.put(x, 10, z, 28); k.put(x + 1, 10, z, 28); k.put(x, 29, z, 28); k.put(x + 1, 29, z, 28); }
+  }
+  k.roof('y', 12, 35, 9, 30, 14, 0.6, [14, 33, 11, 28]);                       // a tiled roof, not too tall
+  k.door(21, 26, 11, 10);
+  k.pane(16, 18, 11, 5, 9, true);                                              // a window with shutters on the left
+  k.pane(29, 31, 11, 5, 9, true);
+  // antlers above the door, on a plate of bone
+  k.fill(23, 24, 10, 10, 11, 12, 20);
+  for (const side of [-1, 1]) {
+    const x0 = side < 0 ? 22 : 25;
+    for (let i = 0; i < 6; i++) k.put(x0 + side * i, 10, 12 + (i > 2 ? 1 : 0), 20);          // the main beam sweeping out and up
+    for (const i of [1, 3, 5]) k.put(x0 + side * i, 10, 13 + (i > 2 ? 1 : 0), 20);          // and its tines
+    k.put(x0 + side * 5, 10, 14, 20);
+  }
+  k.chimney(28, 20, 8, 24);
+  // the drying rack: two posts, a bar, and pelts hung from it
+  for (const x of [37, 47]) k.fill(x, x + 1, 13, 14, 0, 16, 7);
+  k.fill(37, 48, 13, 14, 16, 17, 7);
+  const pelts = [[38, 12], [41, 28], [44, 20], [38, 20]];
+  pelts.forEach(([x, colour], i) => {
+    const length = 7 + (i % 2) * 3;
+    k.fill(x, x + 2, 13, 13, 16 - length, 15, (a, b, z) => (z + a) % 4 === 0 ? 13 : colour);
+    k.fill(x + 1, x + 1, 13, 13, 16 - length - 1, 16 - length - 1, colour);        // a tail
+  });
+  // a deer hung by its hind legs from a frame at the left
+  for (const x of [1, 10]) k.fill(x, x + 1, 13, 14, 0, 20, 7);
+  k.fill(1, 11, 13, 14, 20, 21, 7);
+  k.fill(5, 6, 13, 14, 14, 20, 22);                                            // the cord
+  k.fill(4, 7, 12, 15, 5, 13, 12);                                             // the body
+  k.fill(4, 7, 12, 15, 11, 13, 13);
+  k.fill(5, 6, 13, 14, 2, 4, 28);                                              // the neck and head, hanging down
+  k.fill(5, 6, 13, 14, 0, 1, 12);
+  k.put(4, 13, 3, 20); k.put(7, 13, 3, 20);                                    // two small horns
+  k.fill(3, 3, 13, 14, 10, 12, 12); k.fill(8, 8, 13, 14, 10, 12, 12);          // the front legs
+  k.fill(0, 3, 17, 19, 0, 1, 31);                                              // a dark patch of blood-stained earth
+  // firewood stacked at the back, and a bow hung on the wall
+  k.fill(36, 47, 22, 26, 0, 4, (x, y, z) => (x + z) % 2 ? 27 : 28);
+  k.fill(36, 47, 22, 26, 5, 5, 22);
+  for (let z = 3; z <= 10; z++) k.put(18 + Math.round(1.8 * Math.sin((z - 3) / 7 * Math.PI)), 10, z, 28);
+  k.fill(18, 18, 10, 10, 3, 10, 20);                                           // the string
+  return k.done();
+}
+const createLodge = voxelBuilding(lodgeModel);
+
+// The library: a grand hall, twice the width of the chapel. A long wing with a row of tall coloured windows,
+// a pillared porch under a front gable in the middle, a turret with a spire at each front corner, and a
+// little clock tower on the ridge ending in a golden globe. Same stone, plaster and tile as the rest.
+function libraryModel() {
+  const k = voxelKit(64, 56, 66);
+  // a deep window of plain coloured glass under a stone sill, with no bars across it
+  const glass = (x0, x1, y, z0, z1, colour) => {
+    k.fill(x0, x1, y, y, z0, z1, 0);
+    k.fill(x0, x1, y + 1, y + 1, z0, z1, colour);
+    k.fill(x0 - 1, x1 + 1, y - 2, y - 1, z0 - 1, z0 - 1, k.stone);
+    k.fill(x0 - 1, x1 + 1, y - 1, y - 1, z1 + 1, z1 + 1, 7);
+  };
+  k.walls(4, 59, 16, 43, 10, 22);                                           // the long wing
+  k.roof('x', 2, 61, 14, 45, 23, 0.8, [4, 59, 16, 43]);
+  k.walls(22, 41, 8, 30, 10, 26);                                           // the porch pavilion in front
+  k.roof('y', 20, 43, 6, 32, 27, 1.0, [22, 41, 8, 30]);
+  k.fill(25, 38, 2, 7, 0, 1, k.stone);                                      // steps
+  k.fill(26, 37, 3, 7, 2, 2, k.stone);
+  for (const x of [24, 39]) {                                               // pillars with stone caps and feet
+    k.fill(x, x + 1, 4, 5, 3, 19, 9);
+    k.fill(x - 1, x + 2, 3, 6, 3, 3, 10);
+    k.fill(x - 1, x + 2, 3, 6, 20, 20, 10);
+  }
+  k.fill(23, 40, 3, 7, 21, 22, k.stone);                                    // the beam over the porch
+  k.door(28, 35, 8, 14);
+  for (const x of [24, 39]) {                                               // banners beside the door
+    k.fill(x, x + 1, 7, 7, 8, 19, 2);
+    k.fill(x, x + 1, 7, 7, 7, 7, 17);
+    k.put(x, 7, 13, 17); k.put(x + 1, 7, 14, 17);
+  }
+  k.fill(30, 33, 7, 7, 17, 20, 17);                                         // a brass crest over the door
+  glass(25, 28, 8, 17, 23, 25);                                     // windows in the pavilion
+  glass(35, 38, 8, 17, 23, 26);
+  for (const [x, colour] of [[7, 25], [12, 26], [46, 25], [51, 26]]) glass(x, x + 3, 16, 6, 19, colour);   // tall windows in the wing
+  for (const x of [8, 13, 47, 52]) glass(x, x + 2, 16, 21, 24, 14);
+  for (const y of [20, 26, 32, 38]) {                                       // and down both sides
+    k.sidePane(4, -1, y, y + 3, 6, 19);
+    k.sidePane(59, 1, y, y + 3, 6, 19);
+  }
+  for (const [x0, x1] of [[1, 9], [54, 62]]) {                              // a turret at each front corner
+    k.walls(x0, x1, 12, 20, 10, 32);
+    glass(x0 + 3, x0 + 5, 12, 14, 24, 14);
+    k.fill(x0 - 1, x1 + 1, 11, 21, 33, 33, k.stone);
+    k.spire((x0 + x1) / 2, 16, 5.5, 34, 12);
+  }
+  k.walls(27, 36, 24, 33, 10, 38);                                          // the clock tower rising from the ridge
+  k.fill(27, 36, 24, 33, 39, 39, k.stone);
+  k.fill(29, 34, 24, 24, 30, 36, 0);
+  k.fill(29, 34, 25, 25, 30, 36, 17);                                       // a brass clock face
+  k.fill(30, 33, 25, 25, 31, 35, 20);
+  k.fill(31, 32, 25, 25, 32, 34, 18);
+  k.spire(31.5, 28.5, 5.5, 40, 12);
+  k.fill(31, 32, 28, 29, 52, 56, 17);                                       // a golden globe on a spike
+  k.fill(30, 33, 27, 30, 57, 60, 17);
+  k.chimney(10, 30, 22, 34);
+  k.chimney(50, 30, 22, 34);
+  return k.done();
+}
+const createLibrary = voxelBuilding(libraryModel);
 const TOWN_HALLS = [hallOne, hallTwo, hallThree, hallFour].map(make => voxelBuilding(make));
 const createTownHall = (x, z, owner) => TOWN_HALLS[(owner?.age ?? 1) - 1](x, z, owner);
 
@@ -1341,6 +1454,8 @@ const DESIGNS = {
   blacksmith: [{ key: 'voxel', name: 'Voxel smithy', create: createSmithy, voxel: true }],
   barracks: [{ key: 'voxel', name: 'Voxel barracks', create: createVoxelBarracks, voxel: true }],
   healer: [{ key: 'voxel', name: 'Voxel chapel', create: createChapel, voxel: true }],
+  huntingLodge: [{ key: 'voxel', name: 'Voxel hunting lodge', create: createLodge, voxel: true }],
+  library: [{ key: 'voxel', name: 'Voxel library', create: createLibrary, voxel: true }],
   townCenter: [{ key: 'voxel', name: 'Voxel town hall', create: createTownHall, voxel: true }],
   lumberCamp: [{ key: 'voxel', name: 'Voxel lumber camp', create: createVoxelLumber, voxel: true }],
   miningCamp: [{ key: 'voxel', name: 'Voxel mining camp', create: createVoxelMining, voxel: true }],
