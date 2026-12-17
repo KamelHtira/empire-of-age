@@ -1,0 +1,23 @@
+'use strict';
+// ---------- Debug (only with ?debug in the address) ----------
+// Lets a test page reach the game's insides: window.__debug. Without ?debug nothing is exposed.
+if (new URLSearchParams(location.search).has('debug')) {
+  window.__debug = {
+    THREE, scene, renderer, units, buildings, nodes, bears, players, cameraFocus,
+    spawn, attack, damage, die, issue, placeBuilding, strengthen, simulate, updateArrows, updateCombat, updateVillagers, updateAnimations,
+    screenPosition, instPool, instUnits, discUnits, sharedShapes,
+    get me() { return me; },
+    get discCount() { return discs ? discs.count : -1; },
+    setDist: d => { cameraDistance = d; },
+    // The draw calls of one picture of the scene (the meter on screen adds the shadow and outline passes)
+    async drawCalls() {
+      const draw = renderer.render.bind(renderer);
+      let calls = 0;
+      renderer.render = (s, c) => { draw(s, c); if (s === scene) calls = renderer.info.render.calls; };
+      await new Promise(r => requestAnimationFrame(r));
+      await new Promise(r => requestAnimationFrame(r));
+      renderer.render = draw;
+      return calls;
+    },
+  };
+}

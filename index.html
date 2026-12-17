@@ -375,23 +375,10 @@
 
 <script type="module">
 import * as THREE from 'three';
+// ---------- Rules and numbers ----------
+// Everything you would change to rebalance the game: costs, health, damage, speeds, ages, training times.
+// Plain numbers and lists only, so this file has to load before the others.
 
-// ---------- Settings ----------
-let MAP_SIZE = 160;             // the lobby can choose a bigger one (buildWorld)
-const BIG_MAP = 480;
-let SPREAD = BIG_MAP / 320;         // the big layout is drawn for 320 and stretched to fit the size chosen
-let BIG_LAYOUT = false;
-// The map engine: when `on`, the world is made from a seed by layers instead of the fixed layout.
-// What a friend needs to match it travels in `params`.
-const ENGINE = { on: false, seed: 0, params: {}, placed: [] };
-let wildBears = [];            // where the engine put bears, for placeBears         // the roomy layout (roads, forests, three trading posts) rather than the small one
-let HEART = 160;                // the land every game starts with; MAP_SIZE adds the frontier round it
-const RIVER_X = 0;              // the river zigzags north to south down the middle
-const RIVER_BEND = 14;          // distance between bends
-const RIVER_BLOCK = 0.5;        // one river pixel, same as the ground's: the curve is drawn in little blocks
-const RIVER_HALF = 6;
-const FORDS = [];               // no natural crossings: build a bridge
-const FORD_HALF = 4.5;
 const VILLAGER_COUNT = 5;
 const UNIT_SPEED = 4;      // units per second, for villagers
 const MARCH_SPEED = 4.2;   // soldiers walk slower than villagers, so a battle can be watched
@@ -402,12 +389,7 @@ const GATE_MAX = 3;            // widest gate, in wall blocks
 const FOOT = ['villager', 'soldier', 'archer', 'musketeer', 'discoverer'];
 const HERO_RETURN = 60;         // seconds before a fallen Discoverer is back
 const BEAR_COUNT = 12;
-const SAME_TYPE_RADIUS = 30;    // reach of a double click
-const DOUBLE_PRESS = 350;       // milliseconds
-// Population: every unit takes room, a town center gives 10 and a house 5, and no one may pass 150
-const POP_MAX = 150, POP_PER_CENTRE = 10, POP_PER_HOUSE = 5, POP_PER_AGE = 10;
 const POP_COST = { giant: 10, discoverer: 0, boat: 1, warboat: 2, horseman: 2, horseArcher: 2, knight: 2, cannon: 5, culverin: 5, ram: 3 };
-const popCost = type => POP_COST[type] ?? 1;
 const TRAINS = { dock: ['boat', 'warboat'], townCenter: ['villager'], barracks: ['soldier', 'archer'],
   stable: ['horseman', 'horseArcher'], workshop: ['cannon', 'culverin', 'ram'] };
 // Things a building does at once, without training anything
@@ -448,10 +430,6 @@ const ACTIONS = { market: ['sellWood', 'sellFood'] };
 const SALE_GOLD = 40;           // gold for selling 100 wood or food
 const UPGRADE = 1.10;           // each blacksmith upgrade adds a tenth
 const SPEED_UP = 1.15;
-const upgradeNote = key => { const u = UPGRADES[key];
-  return u.stat === 'damage' ? ` (+${Math.round((UPGRADE - 1) * 100)}% damage)` : u.stat === 'hp' ? ` (+${Math.round((UPGRADE - 1) * 100)}% health)`
-    : u.stat === 'siege' ? ` (+${Math.round((UPGRADE - 1) * 100)}% wall damage)` : u.stat === 'speed' ? ` (+${Math.round((SPEED_UP - 1) * 100)}% speed)`
-    : key === 'tools' ? ` (+${Math.round((UPGRADE - 1) * 100)}% gathering)` : (UPGRADE_NOTES[key] ?? ''); };
 const UPGRADE_NOTES = { millPlough: ' (+15% food)', millSails: ' (+15% food)', cottonGin: ' (+25% gold)', towerHeight: ' (+3 range)', towerArrows: ' (shoots twice)',
   towerFire: ' (burning arrows)', fortressKeep: ' (+3 range)', fortressGuns: ' (cannon fire)', stoneWall: ' (tougher walls)', drawbridge: ' (bridges can be raised)', mineBraces: ' (wood per villager 0.1 \u2192 0.05/s)' };
 const TOWER = { range: 11, damage: 3.6, reload: 1.2 };
@@ -508,7 +486,6 @@ const COSTS = {
   horseArcher: { food: 70, wood: 70, gold: 100 },
   cannon: { wood: 50, gold: 150, metal: 300 },
 };
-for (const key in UPGRADES) COSTS[key] = UPGRADES[key].cost;
 // The town center climbs through these; 'cost' and 'time' are for reaching that age
 const AGES = [
   { name: 'Village' },
@@ -524,6 +501,159 @@ const AGE_OF = {
   fortress: 3, fortressKeep: 3, fortressGuns: 4, culverin: 4, ram: 4, culverinWeapon: 4, ramWeapon: 4,
   workshop: 4, cannon: 4, cannonWeapon: 4, cannonArmour: 4, drawbridge: 4, mineBraces: 3,
 };
+// How hard each attacker hits a building, against its normal attack
+const BUILDING_BITE = { giant: 3, cannon: 1.5, culverin: 0.5, warboat: 0.5 };
+const COTTON_WORKERS = 10;
+const MINE_SPACING = 25;                         // no two mines closer than this
+const FARMHOUSE_HALF = 1.6;     // the house in the middle of a cotton farm is solid
+// Where each worker stands, between the rows around the house
+const COTTON_SPOTS = [[-2, -3.5], [0, -3.5], [2, -3.5], [-2, 3.5], [0, 3.5], [2, 3.5],
+  [-3.5, -1], [-3.5, 1], [3.5, -1], [3.5, 1]];
+const COTTON_RATE = 0.2;        // gold per second for each worker
+const MINE_RATE = 0.2;          // iron per second for each villager inside a mine; gold comes up at half that
+const MILL_RATE = 0.35;          // food per second for each worker
+const MILL_SPOTS = [[-3.8, -3.6], [-2.4, -3.6], [2.4, -3.6], [3.8, -3.6], [-3.8, 3.6], [-2.4, 3.6], [2.4, 3.6], [3.8, 3.6],
+  [0, -4.2], [0, 4.2]];
+const CARRY = 10;               // how much a villager carries per trip
+const GATHER_RATE = 0.7;          // resources per second
+const STATS = {
+  villager: { hp: 40, damage: 0.5, speed: UNIT_SPEED, radius: BODY_RADIUS },
+  soldier: { hp: 120, damage: 6, reach: 1.5, speed: MARCH_SPEED, radius: BODY_RADIUS },
+  // The hero: one to a town, tough, quick and far-sighted
+  discoverer: { hp: 330, damage: 6.7, speed: 7.1, radius: 0.4, range: 8 },
+  archer: { hp: 75, damage: 5.4, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10 },
+  boat: { hp: 60, damage: 0, speed: 7.2, radius: 0.8 },                  // only fishes
+  warboat: { hp: 180, damage: 6, speed: 7.2, radius: 1, range: 9 },      // fights and carries
+  horseman: { hp: 165, damage: 7.2, reach: 1.9, speed: 7.8, radius: 0.5 },
+  horseArcher: { hp: 105, damage: 3.6, speed: 7.4, radius: 0.5, range: 7 },
+  knight: { hp: 330, damage: 12, reach: 1.9, speed: 7.2, radius: 0.5 },                              // shipment only
+  musketeer: { hp: 105, damage: 8.1, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10, reload: 2 },
+  // Slow and fragile, but hits hard from far away and hurts everything near the hit
+  cannon: { hp: 60, damage: 18, speed: 3.25, radius: 0.65, range: 14, reload: 4, splash: 2.5 },
+  // A thin, very long barrel: outranges the cannon and wrecks other guns
+  culverin: { hp: 50, damage: 13.5, speed: 3.25, radius: 0.65, range: 21, reload: 5 },
+  // Only good against buildings
+  ram: { hp: 240, damage: 0, siege: 200, speed: 3, radius: 0.75, reload: 2 },
+  // Sleeps somewhere on the map until a town feeds him. His hammer catches everyone round the blow
+  giant: { hp: 1000, damage: 30, reach: 2.5, speed: MARCH_SPEED, radius: 1.1, reload: 2.6 },
+  bear: { hp: 120, damage: 7.2, speed: 3, radius: 0.8 },
+  deer: { hp: 70, damage: 0, speed: 4.4, radius: 0.5 },   // slower than people, so they can flee
+  // What watches over a ruin's treasure: a soldier and an archer, only stronger
+  guardSoldier: { hp: 200, damage: 8.5, reach: 1.5, speed: MARCH_SPEED, radius: BODY_RADIUS },
+  guardArcher: { hp: 125, damage: 7.5, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10 },
+};
+// Armor takes points off every hit, by the kind of attack: swords and hooves are 'melee', arrows and shot are 'pierce'.
+// Cannon balls and rams ('siege') ignore it. A hit always does at least 0.3.
+const ARMOR = {
+  villager: { melee: 0, pierce: 0 }, soldier: { melee: 4, pierce: 2 }, archer: { melee: 0, pierce: 0 },
+  horseman: { melee: 2, pierce: 4 }, horseArcher: { melee: 0, pierce: 2 }, knight: { melee: 6, pierce: 6 },
+  musketeer: { melee: 0, pierce: 2 }, discoverer: { melee: 4, pierce: 4 }, bear: { melee: 2, pierce: 0 },
+  warboat: { melee: 4, pierce: 6 }, cannon: { melee: 0, pierce: 0 }, culverin: { melee: 0, pierce: 0 },
+  ram: { melee: 0, pierce: 16 }, boat: { melee: 0, pierce: 0 },
+};
+const ATTACK_KIND = { archer: 'pierce', horseArcher: 'pierce', musketeer: 'pierce', warboat: 'pierce', tower: 'pierce', fortress: 'pierce',
+  cannon: 'siege', culverin: 'siege', ram: 'siege' };
+const ARMOR_SCALE = 0.3;         // damage was cut to 30%, so armor is too
+const ATTACK_COOLDOWN = 2;      // seconds between hits
+// Who has the edge on whom: every kind of attacker has a multiplier against each kind of victim (1 when not listed)
+const GROUPS = { walking: ['soldier', 'archer', 'musketeer', 'villager', 'discoverer'], horse: ['horseman', 'horseArcher', 'knight'],
+  gun: ['cannon', 'culverin'], archers: ['archer', 'musketeer'], soldiers: ['soldier'], rams: ['ram'] };
+const MATCHUPS = {
+  soldier: { other: 1, rules: [['horse', 1.5]] },
+  archer: { other: 1, rules: [['soldiers', 1.5]] },
+  knight: { other: 1, rules: [['archers', 1.5]] },
+  horseman: { other: 1, rules: [['gun', 2], ['archers', 2]] },
+  horseArcher: { other: 1, rules: [['horse', 2.5], ['gun', 0.75]] },
+  cannon: { other: 1, rules: [['walking', 3], ['gun', 1.5], ['horse', 1]] },
+  culverin: { other: 0.75, rules: [['gun', 4], ['rams', 1]] },
+};
+const GROUP_NAMES = { walking: 'walking units', horse: 'horses', gun: 'cannons', archers: 'archers', soldiers: 'soldiers', rams: 'rams' };
+// Stances: aggressive chases anything it sees; defensive chases a little and comes back; hold fights only what is in reach
+const STANCES = { aggressive: 'Aggressive', defensive: 'Defensive', hold: 'Hold ground' };
+const STANCE_LEASH = 14;
+const HELP_RANGE = 8;           // idle fighters this close come to a friend's aid
+const WINDUP = 0.3;             // from the start of a swing to the moment it lands
+const GIANT_COST = { food: 2000 };
+const SWING_TIME = WINDUP * 2;
+const TRAIN_TIMES = { villager: 10, soldier: 14, archer: 12, horseman: 18, horseArcher: 20, boat: 14, warboat: 24, cannon: 36, culverin: 40, ram: 30 };
+const MAX_QUEUE = 5;
+const BUILDING_GAP = 0;        // buildings may stand edge to edge
+const BUILDINGS = {
+  townCenter: { size: TC_SIZE, buildTime: 30 },
+  house: { size: 3, buildTime: 8 },   // seconds for one villager
+  mill: { size: 10, buildTime: 16 },
+  dock: { size: 4, buildTime: 12 },
+  lighthouse: { size: 3, buildTime: 18 },
+  wall: { size: 2, buildTime: 3 },
+  gate: { size: 2, buildTime: 4 },
+  lumberCamp: { size: 3, buildTime: 8 },
+  miningCamp: { size: 3, buildTime: 8 },
+  mine: { size: 4, buildTime: 14 },
+  market: { size: 4, buildTime: 14 },
+  cottonFarm: { size: 10, buildTime: 22 },
+  bridge: { size: 4, buildTime: 16 },
+  stable: { size: 5, buildTime: 16 },
+  workshop: { size: 5, buildTime: 18 },
+  blacksmith: { size: 4, buildTime: 14 },
+  tower: { size: 2, buildTime: 12 },
+  healer: { size: 3, buildTime: 12 },
+  fortress: { size: 8, buildTime: 40 },
+  barracks: { size: 5, buildTime: 16 },
+};
+// How much battering each building takes
+const BUILDING_HP = { townCenter: 1500, fortress: 2000, house: 200, mill: 250, barracks: 400, dock: 300, wall: 300,
+  gate: 300, lumberCamp: 200, miningCamp: 200, mine: 400, market: 300, cottonFarm: 300, bridge: 400, stable: 400, workshop: 400,
+  blacksmith: 350, tower: 500, healer: 250, lighthouse: 450 };
+const ARROW_SPEED = 22;
+// How steady each shooter's aim is; it drops with distance and against a target on the move
+const ACCURACY = { archer: 0.95, horseArcher: 0.8, musketeer: 0.95, warboat: 0.8 };
+const BLOCK_CHANCE = 0.6;      // an enemy standing in the line of fire often takes the arrow instead
+// A cannon ball hurts everyone near where it lands. Horses are quick to get clear: only those close to the middle are caught.
+const HORSE_SPLASH = 1;         // against the full blast radius of 2.5 for everyone else
+const POST_COST = COSTS.post;
+const REWARDS = [{ stock: 'gold', amount: 50 }, { stock: 'food', amount: 80 }, { stock: 'wood', amount: 80 },
+  { unit: 'archer' }, { stock: 'metal', amount: 40 }];
+// A relic lies where it was found until a Discoverer picks it up and brings it to their town
+// center; from then on it earns for them. For a relic, `built` means someone is carrying it.
+const RELIC_DELIVER = 3;           // how close to the town center's wall counts as home
+// Work a villager can take up by himself: a building waiting to be finished, a farm or mill with a free place, or a source to gather from.
+// It looks round (cx, cz) and never further than WORK_REACH, and only at what the villager can really walk to.
+const WORK_REACH = 25;
+// A computer town plays by sending the same commands a person does, and sees only what its own people see.
+// It gathers, builds in a set order, trains an army, scouts, defends, and sends waves of soldiers at what it has found.
+const AI_LEVELS = {
+  easy:   { tick: 3.0, villagers: 20, first: 420, wave: 10, grow: 4, reserve: 60 },
+  normal: { tick: 2.0, villagers: 32, first: 330, wave: 14, grow: 5, reserve: 30 },
+  hard:   { tick: 1.2, villagers: 45, first: 240, wave: 20, grow: 6, reserve: 0 },
+};
+const MILITARY = ['soldier', 'archer', 'horseman', 'horseArcher', 'knight', 'musketeer', 'cannon', 'culverin', 'ram'];
+
+// ---------- Settings ----------
+let MAP_SIZE = 160;             // the lobby can choose a bigger one (buildWorld)
+const BIG_MAP = 480;
+let SPREAD = BIG_MAP / 320;         // the big layout is drawn for 320 and stretched to fit the size chosen
+let BIG_LAYOUT = false;
+// The map engine: when `on`, the world is made from a seed by layers instead of the fixed layout.
+// What a friend needs to match it travels in `params`.
+const ENGINE = { on: false, seed: 0, params: {}, placed: [] };
+let wildBears = [];            // where the engine put bears, for placeBears         // the roomy layout (roads, forests, three trading posts) rather than the small one
+let HEART = 160;                // the land every game starts with; MAP_SIZE adds the frontier round it
+const RIVER_X = 0;              // the river zigzags north to south down the middle
+const RIVER_BEND = 14;          // distance between bends
+const RIVER_BLOCK = 0.5;        // one river pixel, same as the ground's: the curve is drawn in little blocks
+const RIVER_HALF = 6;
+const FORDS = [];               // no natural crossings: build a bridge
+const FORD_HALF = 4.5;
+const SAME_TYPE_RADIUS = 30;    // reach of a double click
+const DOUBLE_PRESS = 350;       // milliseconds
+// Population: every unit takes room, a town center gives 10 and a house 5, and no one may pass 150
+const POP_MAX = 150, POP_PER_CENTRE = 10, POP_PER_HOUSE = 5, POP_PER_AGE = 10;
+const popCost = type => POP_COST[type] ?? 1;
+const upgradeNote = key => { const u = UPGRADES[key];
+  return u.stat === 'damage' ? ` (+${Math.round((UPGRADE - 1) * 100)}% damage)` : u.stat === 'hp' ? ` (+${Math.round((UPGRADE - 1) * 100)}% health)`
+    : u.stat === 'siege' ? ` (+${Math.round((UPGRADE - 1) * 100)}% wall damage)` : u.stat === 'speed' ? ` (+${Math.round((SPEED_UP - 1) * 100)}% speed)`
+    : key === 'tools' ? ` (+${Math.round((UPGRADE - 1) * 100)}% gathering)` : (UPGRADE_NOTES[key] ?? ''); };
+for (const key in UPGRADES) COSTS[key] = UPGRADES[key].cost;
 // Each player has their own resources, age and upgrades
 const BLUE = 0x2a6bd4;
 const UNIFORMS = [BLUE, 0xb03030, 0x2e7d46];     // recoloured to the owner's colour on units
@@ -537,8 +667,6 @@ let nextId = 1;                 // every unit, building, resource and bear has i
 let unlimited = false;          // free spending, for trying things out
 const isEnemy = (a, b) => Boolean(a.owner && b.owner && a.owner.team !== b.owner.team);
 const unlocked = (key, player = me) => (AGE_OF[key] ?? 1) <= player.age;
-// How hard each attacker hits a building, against its normal attack
-const BUILDING_BITE = { giant: 3, cannon: 1.5, culverin: 0.5, warboat: 0.5 };
 
 function tint(object, color, from) {
   object.traverse(mesh => {
@@ -1312,17 +1440,6 @@ function sendShipment(player, building, name) {
 }
 const needsAge = key => `Needs the ${AGES[AGE_OF[key] - 1].name} age`;
 COSTS.advance = AGES[1].cost;
-const COTTON_WORKERS = 10;
-const MINE_SPACING = 25;                         // no two mines closer than this
-const FARMHOUSE_HALF = 1.6;     // the house in the middle of a cotton farm is solid
-// Where each worker stands, between the rows around the house
-const COTTON_SPOTS = [[-2, -3.5], [0, -3.5], [2, -3.5], [-2, 3.5], [0, 3.5], [2, 3.5],
-  [-3.5, -1], [-3.5, 1], [3.5, -1], [3.5, 1]];
-const COTTON_RATE = 0.2;        // gold per second for each worker
-const MINE_RATE = 0.2;          // iron per second for each villager inside a mine; gold comes up at half that
-const MILL_RATE = 0.35;          // food per second for each worker
-const MILL_SPOTS = [[-3.8, -3.6], [-2.4, -3.6], [2.4, -3.6], [3.8, -3.6], [-3.8, 3.6], [-2.4, 3.6], [2.4, 3.6], [3.8, 3.6],
-  [0, -4.2], [0, 4.2]];
 // Buildings that villagers work at: where they stand, what is solid in the middle, what they make
 const WORKPLACES = {
   cottonFarm: { spots: COTTON_SPOTS, core: FARMHOUSE_HALF, kind: 'gold', sparkle: 0xf2c230,
@@ -1331,112 +1448,22 @@ const WORKPLACES = {
     rate: owner => MILL_RATE * (owner.upgrades.has('millPlough') ? 1.15 : 1) * (owner.upgrades.has('millSails') ? 1.15 : 1),
     going: 'Walking to the mill', doing: 'Harvesting wheat' },
 };
-const CARRY = 10;               // how much a villager carries per trip
-const GATHER_RATE = 0.7;          // resources per second
-const STATS = {
-  villager: { hp: 40, damage: 0.5, speed: UNIT_SPEED, radius: BODY_RADIUS },
-  soldier: { hp: 120, damage: 6, reach: 1.5, speed: MARCH_SPEED, radius: BODY_RADIUS },
-  // The hero: one to a town, tough, quick and far-sighted
-  discoverer: { hp: 330, damage: 6.7, speed: 7.1, radius: 0.4, range: 8 },
-  archer: { hp: 75, damage: 5.4, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10 },
-  boat: { hp: 60, damage: 0, speed: 7.2, radius: 0.8 },                  // only fishes
-  warboat: { hp: 180, damage: 6, speed: 7.2, radius: 1, range: 9 },      // fights and carries
-  horseman: { hp: 165, damage: 7.2, reach: 1.9, speed: 7.8, radius: 0.5 },
-  horseArcher: { hp: 105, damage: 3.6, speed: 7.4, radius: 0.5, range: 7 },
-  knight: { hp: 330, damage: 12, reach: 1.9, speed: 7.2, radius: 0.5 },                              // shipment only
-  musketeer: { hp: 105, damage: 8.1, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10, reload: 2 },
-  // Slow and fragile, but hits hard from far away and hurts everything near the hit
-  cannon: { hp: 60, damage: 18, speed: 3.25, radius: 0.65, range: 14, reload: 4, splash: 2.5 },
-  // A thin, very long barrel: outranges the cannon and wrecks other guns
-  culverin: { hp: 50, damage: 13.5, speed: 3.25, radius: 0.65, range: 21, reload: 5 },
-  // Only good against buildings
-  ram: { hp: 240, damage: 0, siege: 200, speed: 3, radius: 0.75, reload: 2 },
-  // Sleeps somewhere on the map until a town feeds him. His hammer catches everyone round the blow
-  giant: { hp: 1000, damage: 30, reach: 2.5, speed: MARCH_SPEED, radius: 1.1, reload: 2.6 },
-  bear: { hp: 120, damage: 7.2, speed: 3, radius: 0.8 },
-  deer: { hp: 70, damage: 0, speed: 4.4, radius: 0.5 },   // slower than people, so they can flee
-  // What watches over a ruin's treasure: a soldier and an archer, only stronger
-  guardSoldier: { hp: 200, damage: 8.5, reach: 1.5, speed: MARCH_SPEED, radius: BODY_RADIUS },
-  guardArcher: { hp: 125, damage: 7.5, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10 },
-};
-// Armor takes points off every hit, by the kind of attack: swords and hooves are 'melee', arrows and shot are 'pierce'.
-// Cannon balls and rams ('siege') ignore it. A hit always does at least 0.3.
-const ARMOR = {
-  villager: { melee: 0, pierce: 0 }, soldier: { melee: 4, pierce: 2 }, archer: { melee: 0, pierce: 0 },
-  horseman: { melee: 2, pierce: 4 }, horseArcher: { melee: 0, pierce: 2 }, knight: { melee: 6, pierce: 6 },
-  musketeer: { melee: 0, pierce: 2 }, discoverer: { melee: 4, pierce: 4 }, bear: { melee: 2, pierce: 0 },
-  warboat: { melee: 4, pierce: 6 }, cannon: { melee: 0, pierce: 0 }, culverin: { melee: 0, pierce: 0 },
-  ram: { melee: 0, pierce: 16 }, boat: { melee: 0, pierce: 0 },
-};
-const ATTACK_KIND = { archer: 'pierce', horseArcher: 'pierce', musketeer: 'pierce', warboat: 'pierce', tower: 'pierce', fortress: 'pierce',
-  cannon: 'siege', culverin: 'siege', ram: 'siege' };
 const attackKind = type => ATTACK_KIND[type] ?? 'melee';
-const ARMOR_SCALE = 0.3;         // damage was cut to 30%, so armor is too
 const armorOf = (type, kind) => kind === 'siege' ? 0 : Math.round((ARMOR[type]?.[kind] ?? 0) * ARMOR_SCALE * 10) / 10;
 const HUNT_DAMAGE = 36, HUNT_RANGE = 8, DEER_FOOD = 100;       // a deer has 70 health, so a villager needs two arrows
 const DEER_HERD = 14, DEER_RUN = 14, DEER_SPOOK = 5, DEER_WALK = 1.1;
-const ATTACK_COOLDOWN = 2;      // seconds between hits
-// Who has the edge on whom: every kind of attacker has a multiplier against each kind of victim (1 when not listed)
-const GROUPS = { walking: ['soldier', 'archer', 'musketeer', 'villager', 'discoverer'], horse: ['horseman', 'horseArcher', 'knight'],
-  gun: ['cannon', 'culverin'], archers: ['archer', 'musketeer'], soldiers: ['soldier'], rams: ['ram'] };
-const MATCHUPS = {
-  soldier: { other: 1, rules: [['horse', 1.5]] },
-  archer: { other: 1, rules: [['soldiers', 1.5]] },
-  knight: { other: 1, rules: [['archers', 1.5]] },
-  horseman: { other: 1, rules: [['gun', 2], ['archers', 2]] },
-  horseArcher: { other: 1, rules: [['horse', 2.5], ['gun', 0.75]] },
-  cannon: { other: 1, rules: [['walking', 3], ['gun', 1.5], ['horse', 1]] },
-  culverin: { other: 0.75, rules: [['gun', 4], ['rams', 1]] },
-};
 const matchup = (attacker, victim) => {
   const m = MATCHUPS[attacker];
   if (!m) return 1;
   for (const [group, factor] of m.rules) if (GROUPS[group].includes(victim)) return factor;
   return m.other;
 };
-const GROUP_NAMES = { walking: 'walking units', horse: 'horses', gun: 'cannons', archers: 'archers', soldiers: 'soldiers', rams: 'rams' };
 const strongAgainst = type => MATCHUPS[type] ? [
   ...MATCHUPS[type].rules.map(([group, factor]) => `x${factor} ${GROUP_NAMES[group]}`),
   ...(MATCHUPS[type].other !== 1 ? [`x${MATCHUPS[type].other} everything else`] : [])].join(', ') : '';
-// Stances: aggressive chases anything it sees; defensive chases a little and comes back; hold fights only what is in reach
-const STANCES = { aggressive: 'Aggressive', defensive: 'Defensive', hold: 'Hold ground' };
-const STANCE_LEASH = 14;
-const HELP_RANGE = 8;           // idle fighters this close come to a friend's aid
-const WINDUP = 0.3;             // from the start of a swing to the moment it lands
 const GIANT_WINDUP = 1.25, GIANT_SLAM = 3, GIANT_SHOW = 2.4;      // his slow swing, how wide it lands, how long it plays
-const GIANT_COST = { food: 2000 };
-const SWING_TIME = WINDUP * 2;
-const TRAIN_TIMES = { villager: 10, soldier: 14, archer: 12, horseman: 18, horseArcher: 20, boat: 14, warboat: 24, cannon: 36, culverin: 40, ram: 30 };
 const trainTime = type => TRAIN_TIMES[type] ?? 12;      // seconds to make one
-const MAX_QUEUE = 5;
 const queueMax = building => building.type === 'townCenter' ? 10 : MAX_QUEUE;
-const BUILDING_GAP = 0;        // buildings may stand edge to edge
-const BUILDINGS = {
-  townCenter: { size: TC_SIZE, buildTime: 30 },
-  house: { size: 3, buildTime: 8 },   // seconds for one villager
-  mill: { size: 10, buildTime: 16 },
-  dock: { size: 4, buildTime: 12 },
-  lighthouse: { size: 3, buildTime: 18 },
-  wall: { size: 2, buildTime: 3 },
-  gate: { size: 2, buildTime: 4 },
-  lumberCamp: { size: 3, buildTime: 8 },
-  miningCamp: { size: 3, buildTime: 8 },
-  mine: { size: 4, buildTime: 14 },
-  market: { size: 4, buildTime: 14 },
-  cottonFarm: { size: 10, buildTime: 22 },
-  bridge: { size: 4, buildTime: 16 },
-  stable: { size: 5, buildTime: 16 },
-  workshop: { size: 5, buildTime: 18 },
-  blacksmith: { size: 4, buildTime: 14 },
-  tower: { size: 2, buildTime: 12 },
-  healer: { size: 3, buildTime: 12 },
-  fortress: { size: 8, buildTime: 40 },
-  barracks: { size: 5, buildTime: 16 },
-};
-// How much battering each building takes
-const BUILDING_HP = { townCenter: 1500, fortress: 2000, house: 200, mill: 250, barracks: 400, dock: 300, wall: 300,
-  gate: 300, lumberCamp: 200, miningCamp: 200, mine: 400, market: 300, cottonFarm: 300, bridge: 400, stable: 400, workshop: 400,
-  blacksmith: 350, tower: 500, healer: 250, lighthouse: 450 };
 
 // ---------- Scene ----------
 // ---------- Fog of war ----------
@@ -4971,12 +4998,8 @@ function updateBlasts(dt) {
 
 // ---------- Arrows ----------
 const arrows = [];
-const ARROW_SPEED = 22;
 const shots = [];               // arrows fired since the last message to friends
 
-// How steady each shooter's aim is; it drops with distance and against a target on the move
-const ACCURACY = { archer: 0.95, horseArcher: 0.8, musketeer: 0.95, warboat: 0.8 };
-const BLOCK_CHANCE = 0.6;      // an enemy standing in the line of fire often takes the arrow instead
 
 function shoot(attacker, victim, offset = 0) {
   const heavy = Boolean(attacker.splash) || attacker.type === 'culverin';
@@ -5019,8 +5042,6 @@ function shoot(attacker, victim, offset = 0) {
   arrows.push({ mesh, attacker, victim, miss, speed: attacker.splash ? 16 : heavy ? 32 : ARROW_SPEED, spot });
 }
 
-// A cannon ball hurts everyone near where it lands. Horses are quick to get clear: only those close to the middle are caught.
-const HORSE_SPLASH = 1;         // against the full blast radius of 2.5 for everyone else
 function land(attacker, victim, centre = victim.group.position) {
   if (guest) return;              // only the host decides what gets hurt
   const caught = o => Math.hypot(o.group.position.x - centre.x, o.group.position.z - centre.z)
@@ -6671,7 +6692,6 @@ function drawLand(box, into, area = null) {
 // a trading post earns gold for whoever claimed it last.
 const SITE_REACH = 5.2, GUARD_REACH = 7;
 const EXPLORE_TIME = 5, BUILD_TIME = 12, CLAIM_TIME = 6, SEIZE_TIME = 10;
-const POST_COST = COSTS.post;
 const CART_XP = 40, RUIN_XP = 12;          // per cart passing a post, per ruin
 const RELIC_XP = 20, RELIC_XP_RATE = 0.1, RELIC_GOLD = 1; // on bringing it home, then per second
 
@@ -6691,8 +6711,6 @@ function plotUnder(e) {
   return hit && sites.find(s => s.kind === 'post' && !s.built && s.group.visible &&
     Math.abs(hit.point.x - s.x) <= 3.5 && Math.abs(hit.point.z - s.z) <= 4.5);
 }
-const REWARDS = [{ stock: 'gold', amount: 50 }, { stock: 'food', amount: 80 }, { stock: 'wood', amount: 80 },
-  { unit: 'archer' }, { stock: 'metal', amount: 40 }];
 const sites = [];
 
 // The relic: a golden figure with a crown, arms raised, on a stone block of two steps
@@ -6981,9 +6999,6 @@ function placeSites() {
 const heroNear = site => units.filter(u => u.type === 'discoverer' &&
   Math.hypot(u.group.position.x - site.x, u.group.position.z - site.z) <= SITE_REACH);
 
-// A relic lies where it was found until a Discoverer picks it up and brings it to their town
-// center; from then on it earns for them. For a relic, `built` means someone is carrying it.
-const RELIC_DELIVER = 3;           // how close to the town center's wall counts as home
 function placeRelic(square) {
   const { x0, z0 } = regionBox(square);
   for (let tries = 0; tries < 200; tries++) {
@@ -9594,9 +9609,6 @@ function freeSlot(v, farm) {
     .reduce((best, i) => best === undefined || away(i) < away(best) ? i : best, undefined) ?? 0;
 }
 
-// Work a villager can take up by himself: a building waiting to be finished, a farm or mill with a free place, or a source to gather from.
-// It looks round (cx, cz) and never further than WORK_REACH, and only at what the villager can really walk to.
-const WORK_REACH = 25;
 function nearbyWork(v, cx, cz, want = ['site', 'farm', 'node'], type = null) {
   if (v.type !== 'villager') return null;
   const pos = v.group.position;
@@ -13223,18 +13235,10 @@ field('start').addEventListener('click', () => startGame({
 field('connect').addEventListener('click', () => joinOnline(field('joinName').value, field('joinCode').value));
 
 // ---------- The computer player ----------
-// A computer town plays by sending the same commands a person does, and sees only what its own people see.
-// It gathers, builds in a set order, trains an army, scouts, defends, and sends waves of soldiers at what it has found.
-const AI_LEVELS = {
-  easy:   { tick: 3.0, villagers: 20, first: 420, wave: 10, grow: 4, reserve: 60 },
-  normal: { tick: 2.0, villagers: 32, first: 330, wave: 14, grow: 5, reserve: 30 },
-  hard:   { tick: 1.2, villagers: 45, first: 240, wave: 20, grow: 6, reserve: 0 },
-};
 let brains = [];
 const makeBrain = (player, level) => ({ player, level: AI_LEVELS[level] ?? AI_LEVELS.normal, clock: 1 + Math.random(), time: 0,
   known: new Map(), skip: {}, seenFoes: [], waves: 0, attacking: false, sent: 0, scoutAt: 150, scoutTarget: 0, scout: null, heroClock: 8, orderClock: 0 });
 
-const MILITARY = ['soldier', 'archer', 'horseman', 'horseArcher', 'knight', 'musketeer', 'cannon', 'culverin', 'ram'];
 const idleVillager = v => !v.gather && !v.farm && !v.job && !v.board && !v.target && !v.path.length && !v.working && !v.queue?.length && !v.chart;
 
 function updateAI(dt) {
@@ -14781,6 +14785,29 @@ ticker.onmessage = () => {
   clock.getDelta();                             // this time is accounted for here
   for (let left = Math.min(idle, 1); left > 0; left -= 0.05) frame(Math.min(left, 0.05));
 };
+// ---------- Debug (only with ?debug in the address) ----------
+// Lets a test page reach the game's insides: window.__debug. Without ?debug nothing is exposed.
+if (new URLSearchParams(location.search).has('debug')) {
+  window.__debug = {
+    THREE, scene, renderer, units, buildings, nodes, bears, players, cameraFocus,
+    spawn, attack, damage, die, issue, placeBuilding, strengthen, simulate, updateArrows, updateCombat, updateVillagers, updateAnimations,
+    screenPosition, instPool, instUnits, discUnits, sharedShapes,
+    get me() { return me; },
+    get discCount() { return discs ? discs.count : -1; },
+    setDist: d => { cameraDistance = d; },
+    // The draw calls of one picture of the scene (the meter on screen adds the shadow and outline passes)
+    async drawCalls() {
+      const draw = renderer.render.bind(renderer);
+      let calls = 0;
+      renderer.render = (s, c) => { draw(s, c); if (s === scene) calls = renderer.info.render.calls; };
+      await new Promise(r => requestAnimationFrame(r));
+      await new Promise(r => requestAnimationFrame(r));
+      renderer.render = draw;
+      return calls;
+    },
+  };
+}
 </script>
+
 </body>
 </html>
