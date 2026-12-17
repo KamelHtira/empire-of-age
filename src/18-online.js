@@ -2,7 +2,7 @@
 // ---------- Online ----------
 // The host's browser runs the only real game. It sends everyone the state of the world,
 // and friends send back the same commands a local player gives.
-const NET_VERSION = 44;                          // both sides must run the same copy of the game
+const NET_VERSION = 46;                          // both sides must run the same copy of the game
 const GAME_ID = 'empire-of-age-';
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';      // nothing that looks like something else
 const SEND_EVERY = 1 / 15;
@@ -269,7 +269,7 @@ function fromHost(data, fail) {
 // ---------- The world, as messages ----------
 const round = n => Math.round(n * 100) / 100;
 const ref = item => item?.id ?? 0;
-const nodeEntry = n => [n.id, n.kind, n.fish ? 1 : 0, n.x, n.z, n.left, n.max, n.meat ? 1 : 0];
+const nodeEntry = n => [n.id, n.kind, n.fish ? 1 : 0, n.x, n.z, n.left, n.max, n.meat ? 1 : 0, n.crate ? 1 : 0];
 
 // Each list in the world is made of rows that start with the thing's number. For every friend the host
 // remembers what it last sent them: new rows go whole, changed ones as [number, place, value, ...].
@@ -431,11 +431,12 @@ function applyState(state) {
     scene.remove(node.group);
     (treeGrid = null, navGrids = {}, nodes).splice(nodes.indexOf(node), 1);
   }
-  for (const [id, kind, fish, x, z, left, max, meat] of state.nodes.changed) {
+  for (const [id, kind, fish, x, z, left, max, meat, crate] of state.nodes.changed) {
     let node = nodeById.get(id);
     if (!node) {
       if (fish) createFish(x, z);
       else if (meat) createCarcass(x, z);
+      else if (crate) createCrate(kind, x, z, max);
       else createNode(kind, x, z);
       node = nodes.at(-1);
       node.id = id;
@@ -603,60 +604,67 @@ showStock();
 updateStatus();
 // Everything that changes the game. Only the host runs this.
 function simulate(dt) {
-  wander(dt);
-  updateDeer(dt);
-  updateGuards(dt);
-  updateGuns(dt);
-  updateSnipes(dt);
-  updateCombat(dt);
-  updateAggro(dt);
-  updateHeroes(dt);
-  updateSites(dt);
-  updateCarts(dt);
+  updateRoutes(); lap('Routes');
+  wander(dt); lap('Wander');
+  updateDeer(dt); lap('Deer');
+  updateGuards(dt); lap('Guards');
+  updateGuns(dt); lap('Guns');
+  updateSnipes(dt); lap('Snipes');
+  updateCombat(dt); lap('Combat');
+  updateAggro(dt); lap('Aggro');
+  updateHeroes(dt); lap('Heroes');
+  updateSites(dt); lap('Sites');
+  updateCarts(dt); lap('Carts');
   if (!guest) updateAI(dt);
-  updateCharting(dt);
-  updateBoarding();
-  updateGathering(dt);
-  updateFarms(dt);
-  updateFormations(dt);
-  updateVillagers(dt);
-  updateStranded();
-  updateBuildings(dt);
-  updateAge(dt);
+  lap('AI');
+  updateCharting(dt); lap('Charting');
+  updateBoarding(); lap('Boarding');
+  updateGathering(dt); lap('Gathering');
+  updateFarms(dt); lap('Farms');
+  updateFormations(dt); lap('Formations');
+  updateVillagers(dt); lap('Villagers');
+  updateStranded(); lap('Stranded');
+  updateBuildings(dt); lap('Buildings');
+  updateAge(dt); lap('Age');
 }
 
 let lastFrame = performance.now();
 function frame(dt) {
-  lastFrame = performance.now();
-  updateCamera(dt);
-  updatePointer(dt);
+  lastFrame = lapAt = performance.now();
+  updateCamera(dt); lap('camera');
+  cullTrees(); lap('cull');
+  updatePointer(dt); lap('pointer');
+  drawPlans(); lap('plans');
   if (gallery) updateGallery(dt);
-  else if (guest) mirror(dt);
+  else if (guest) mirror(dt), lap('mirror');
   else simulate(dt);
-  updateGates(dt);
-  updateArrows(dt);
-  updateBlasts(dt);
-  updateDust(dt);
-  updateFish();
-  updateTools(dt);
-  updateAnimations(dt);
-  updateFishing(dt);
-  updateStats();
-  updateFlag();
-  updateGhost();
-  updateHealthBars();
-  updateFog(dt);
-  flow(dt);
-  clearScenery();
+  updateGates(dt); lap('gates');
+  updateArrows(dt); lap('arrows');
+  updateBlasts(dt); lap('blasts');
+  updateDust(dt); lap('dust');
+  updateFish(); lap('fish');
+  updateTools(dt); lap('tools');
+  updateAnimations(dt); lap('animations');
+  updateFishing(dt); lap('fishing');
+  updateStats(); lap('stats');
+  updateFlag(); lap('flag');
+  updateGhost(); lap('ghost');
+  updateHealthBars(); lap('healthbars');
+  updateFog(dt); lap('fog');
+  flow(dt); lap('flow');
+  clearScenery(); lap('scenery');
   if (started && !gallery) drawMinimap(dt);
+  lap('minimap');
   showSites(dt);
   showCarts(dt);
+  lap('sites');
   if (started && !gallery) showFrontier(), showMeter();
   if (markerTime > 0 && (markerTime -= dt) <= 0) marker.visible = false;
   // by the clock on the wall, so catching up in a hidden tab does not send a burst
   if (!guest && started && performance.now() - sentAt >= SEND_EVERY * 1000 - 4) {
     sentAt = performance.now();
     sendState();
+    lap('send');
   }
 }
 

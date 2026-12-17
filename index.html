@@ -54,6 +54,9 @@
     background: rgba(0, 0, 0, .75); color: #fff; font-size: 13px; line-height: 1.6;
     white-space: pre-line; border-radius: 6px; pointer-events: none;
   }
+  #stats.card { pointer-events: auto; }
+  #stats .chip.pick { cursor: pointer; }
+  #stats .chip.pick:hover { background: rgba(255,255,255,.25); }
   #stats[hidden] { display: none; }
   #resources { align-items: stretch; gap: 14px; padding: 6px 14px; font-size: 15px; }
   #resources .res { display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; column-gap: 6px; align-items: center; line-height: 1.15; }
@@ -247,7 +250,8 @@
   Gate: press E again while placing, or click it and press Z (1-3 wide)<br>
   Gate: click a wall (Shift+click adds up to 3), then Make gate<br>
   Right click a bear or an enemy: attack<br>
-  Ctrl or Alt + right click the ground: attack-move<br>
+  Ctrl or Alt + right click the ground: attack-move &middot; Shift+Ctrl+Z then left click does the same<br>
+  Shift + right click: add a stop to the route (a line shows it) &middot; Shift+Ctrl+P: patrol the route and back &middot; Shift+Ctrl+S: stop<br>
   High ground: see farther and hit 25% harder downhill<br>
   Discoverer: defeat a ruin's guardians, then stand it by the treasure &middot; F: build a trading post on a marked plot on the road<br>
   Dark edges: right click into them with the Discoverer to discover that square (2 to 5 minutes)<br>
@@ -264,8 +268,11 @@
   Fishing: build a dock (K) on the river bank, click it, then G<br>
   Double click a unit: select all of that type nearby<br>
   Rally: select a building that trains units, then right click<br>
-  Shift+1-9 saves a group, 1-9 picks it (twice jumps to it)<br>
-  . idle villager &middot; , whole army &middot; Space town center<br>
+  Ctrl+1-9 makes a group, Shift+1-9 adds the selected units, Alt+Shift+1-9 removes them, 1-9 picks it (twice jumps to it), Alt+1-9 looks at it<br>
+  . idle villager &middot; , whole army &middot; Space town center &middot; F1 town center &middot; F3 Discoverer &middot; F4 next idle soldier<br>
+  Ctrl+F3 all idle soldiers &middot; Shift+Ctrl+F3 whole army &middot; Shift+Ctrl+` all idle villagers<br>
+  F9: map report (seed, fairness score, what each town got, how long each step took)<br>
+  Double click a building: all of that kind; a train key then adds ONE unit to the shortest queue<br>
   Shift + train key: queue 5 &middot; Q hides this help<br>
   WASD or arrows: move camera &middot; Wheel: zoom<br>
   <span id="status"></span>
@@ -434,13 +441,13 @@ const UPGRADES = {
   libCarry: { name: 'Library: baskets and packs', library: true, cost: { wood: 100, gold: 60 } },
   libMaps: { name: 'Library: maps and spyglasses', library: true, cost: { wood: 80, gold: 80 } },
   libHunting: { name: 'Library: hunting lore', library: true, cost: { food: 100, gold: 60 } },
-  libDrill: { name: 'Library: drill manuals', library: true, cost: { food: 150, gold: 120 } },
+  libDrill: { name: 'Library: drill manuals', library: true, cost: { food: 150, gold: 150 } },
   libScholars: { name: 'Library: scholars', library: true, cost: { food: 250, gold: 200 } },
 };
 const CAPACITY = { warboat: 10, mine: 10, tower: 10, fortress: 20, townCenter: Infinity };
 const ACTIONS = { market: ['sellWood', 'sellFood'] };
 const SALE_GOLD = 40;           // gold for selling 100 wood or food
-const UPGRADE = 1.10;           // each blacksmith upgrade adds a tenth
+const UPGRADE = 1.15;           // each blacksmith upgrade adds fifteen in a hundred
 const SPEED_UP = 1.15;
 const UPGRADE_NOTES = { libCarry: ' (carry 50% more)', libMaps: ' (+2 sight)', libHunting: ' (+25% meat)', libDrill: ' (train 20% faster)', libScholars: ' (ages 25% faster)', millPlough: ' (+15% food)', millSails: ' (+15% food)', cottonGin: ' (+25% gold)', towerHeight: ' (+3 range)', towerArrows: ' (shoots twice)',
   towerFire: ' (burning arrows)', fortressKeep: ' (+3 range)', fortressGuns: ' (cannon fire)', stoneWall: ' (tougher walls)', drawbridge: ' (bridges can be raised)', mineBraces: ' (wood per villager 0.1 \u2192 0.05/s)' };
@@ -454,61 +461,66 @@ const UNIT_NAMES = { villager: 'Villager (V)', soldier: 'Soldier (T)', archer: '
   culverin: 'Long cannon (Z)', ram: 'Battering ram (X)', musketeer: 'Musketeer (C)', knight: 'Knight (C)', scout: 'Scout (C)' };
 const START_STOCK = { gold: 100, food: 200, wood: 100, metal: 100, xp: 0 };
 const SHIPMENTS = {
-  shipKnights: { name: 'Shipment: 2 knights', unit: 'knight', count: 2, xp: 60, gold: 250 },
-  shipMusketeers: { name: 'Shipment: 4 musketeers', unit: 'musketeer', count: 4, xp: 80, gold: 300 },
+  // Paid in xp: a crate of goods arrives at the town center, and villagers unpack it like any other resource
+  shipFood: { name: 'Shipment: 500 food crate', kind: 'food', amount: 500, xp: 40 },
+  shipWood: { name: 'Shipment: 500 wood crate', kind: 'wood', amount: 500, xp: 40 },
+  shipGold: { name: 'Shipment: 400 gold crate', kind: 'gold', amount: 400, xp: 60 },
+  shipMetal: { name: 'Shipment: 400 iron crate', kind: 'metal', amount: 400, xp: 60 },
 };
 const COSTS = {
-  shipKnights: { xp: SHIPMENTS.shipKnights.xp, gold: SHIPMENTS.shipKnights.gold },
-  shipMusketeers: { xp: SHIPMENTS.shipMusketeers.xp, gold: SHIPMENTS.shipMusketeers.gold },
+  shipFood: { xp: SHIPMENTS.shipFood.xp },
+  shipWood: { xp: SHIPMENTS.shipWood.xp },
+  shipGold: { xp: SHIPMENTS.shipGold.xp },
+  shipMetal: { xp: SHIPMENTS.shipMetal.xp },
   post: { wood: 100 },
-  townCenter: { wood: 200, gold: 100 },
-  house: { wood: 100 },
+  townCenter: { wood: 250, gold: 150 },
+  house: { wood: 50 },
   mill: { wood: 100 },
-  barracks: { wood: 150 },
-  dock: { wood: 80 },
+  barracks: { wood: 175 },
+  dock: { wood: 150 },
   wall: { wood: 5 },            // for each block
-  gate: { wood: 20 },
-  lumberCamp: { wood: 60 },
-  miningCamp: { wood: 60 },
-  mine: { wood: 600 },
-  market: { wood: 100 },
-  cottonFarm: { wood: 110 },
+  gate: { wood: 30 },
+  lumberCamp: { wood: 100 },
+  miningCamp: { wood: 100 },
+  mine: { wood: 400 },
+  market: { wood: 175 },
+  cottonFarm: { wood: 120 },
   bridge: { wood: 80 },
-  stable: { wood: 150 },
+  stable: { wood: 175 },
   workshop: { wood: 200, gold: 60 },
-  blacksmith: { wood: 120 },
-  tower: { wood: 80, gold: 30 },
-  lighthouse: { wood: 150, gold: 80 },
-  healer: { wood: 90, gold: 30 },
+  blacksmith: { wood: 150 },
+  tower: { wood: 60, gold: 80 },
+  lighthouse: { wood: 120, gold: 50 },
+  healer: { wood: 120, gold: 40 },
   huntingLodge: { wood: 100 },
-  library: { wood: 150, gold: 80 },
+  library: { wood: 200, gold: 80 },
   sellWood: { wood: 100 },
   sellFood: { food: 100 },
   toggle: {},
   demolish: {},
-  fortress: { wood: 350, gold: 250 },
-  culverin: { wood: 60, gold: 200, metal: 350 },
+  fortress: { wood: 300, gold: 400 },
+  culverin: { wood: 60, gold: 150, metal: 250 },
   ram: { wood: 140, gold: 60 },
   eject: {},
-  makeGate: { wood: 20 },
+  makeGate: { wood: 30 },
   boat: { wood: 40 },
   warboat: { wood: 100, gold: 50 },
   villager: { food: 100 },
-  soldier: { food: 100, gold: 100 },
+  soldier: { food: 100, gold: 60 },
   archer: { wood: 60, gold: 60 },
   horseman: { food: 110, gold: 110 },
-  horseArcher: { food: 70, wood: 70, gold: 100 },
+  horseArcher: { food: 50, wood: 50, gold: 90 },
   cannon: { wood: 50, gold: 150, metal: 300 },
-  scout: { gold: 75 },
-  musketeer: { food: 60, gold: 180, metal: 80 },            // also arrives by shipment
-  knight: { food: 250, gold: 350, metal: 200 },             // very expensive, and four people's room
+  scout: { gold: 110 },
+  musketeer: { food: 40, gold: 100, metal: 60 },            // also arrives by shipment
+  knight: { food: 150, gold: 200, metal: 100 },             // very expensive, and four people's room
 };
 // The town center climbs through these; 'cost' and 'time' are for reaching that age
 const AGES = [
   { name: 'Village' },
-  { name: 'Town', cost: { food: 800 }, time: 130 },
-  { name: 'Castle', cost: { food: 1200, gold: 1000 }, time: 160 },
-  { name: 'Empire', cost: { food: 2000, gold: 1200 }, time: 190 },
+  { name: 'Town', cost: { food: 500 }, time: 130 },
+  { name: 'Castle', cost: { food: 800, gold: 200 }, time: 160 },
+  { name: 'Empire', cost: { food: 1000, gold: 800 }, time: 190 },
 ];
 // Anything not listed is there from the start
 const AGE_OF = {
@@ -527,13 +539,13 @@ const FARMHOUSE_HALF = 1.6;     // the house in the middle of a cotton farm is s
 // Where each worker stands, between the rows around the house
 const COTTON_SPOTS = [[-2, -3.5], [0, -3.5], [2, -3.5], [-2, 3.5], [0, 3.5], [2, 3.5],
   [-3.5, -1], [-3.5, 1], [3.5, -1], [3.5, 1]];
-const COTTON_RATE = 0.2;        // gold per second for each worker
-const MINE_RATE = 0.2;          // iron per second for each villager inside a mine; gold comes up at half that
-const MILL_RATE = 0.35;          // food per second for each worker
+const COTTON_RATE = 0.4;        // gold per second for each worker
+const MINE_RATE = 0.3;          // iron per second for each villager inside a mine; gold comes up at half that
+const MILL_RATE = 0.5;          // food per second for each worker
 const MILL_SPOTS = [[-3.8, -3.6], [-2.4, -3.6], [2.4, -3.6], [3.8, -3.6], [-3.8, 3.6], [-2.4, 3.6], [2.4, 3.6], [3.8, 3.6],
   [0, -4.2], [0, 4.2]];
 const CARRY = 10;               // how much a villager carries per trip
-const carryOf = v => v.owner.upgrades.has('libCarry') ? CARRY * 1.5 : CARRY;
+const carryOf = v => v.owner.upgrades.has('libCarry') ? CARRY * LIBRARY.carry : CARRY;
 const GATHER_RATE = 0.7;          // resources per second
 const STATS = {
   villager: { hp: 40, damage: 0.5, speed: UNIT_SPEED, radius: BODY_RADIUS },
@@ -544,16 +556,16 @@ const STATS = {
   boat: { hp: 60, damage: 0, speed: 7.2, radius: 0.8 },                  // only fishes
   warboat: { hp: 180, damage: 6, speed: 7.2, radius: 1, range: 9 },      // fights and carries
   horseman: { hp: 165, damage: 7.2, reach: 1.9, speed: 7.8, radius: 0.5 },
-  horseArcher: { hp: 105, damage: 3.6, speed: 7.4, radius: 0.5, range: 7 },
+  horseArcher: { hp: 105, damage: 4.4, speed: 7.4, radius: 0.5, range: 7 },
   scout: { hp: 60, damage: 2, reach: 1.4, speed: 9, radius: 0.45 },                      // fast and light: made to find things, not to fight
   knight: { hp: 330, damage: 12, reach: 1.9, speed: 7.2, radius: 0.5 },                              // from the stable (very expensive) or by shipment
-  musketeer: { hp: 105, damage: 8.1, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10, reload: 2 },
+  musketeer: { hp: 105, damage: 12, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10, reload: 2 },
   // Slow and fragile, but hits hard from far away and hurts everything near the hit
-  cannon: { hp: 60, damage: 18, speed: 3.25, radius: 0.65, range: 14, reload: 4, splash: 2.5 },
+  cannon: { hp: 80, damage: 18, speed: 3.25, radius: 0.65, range: 14, reload: 4, splash: 2.5 },
   // A thin, very long barrel: outranges the cannon and wrecks other guns
-  culverin: { hp: 50, damage: 13.5, speed: 3.25, radius: 0.65, range: 21, reload: 5 },
+  culverin: { hp: 50, damage: 16, speed: 3.25, radius: 0.65, range: 21, reload: 5 },
   // Only good against buildings
-  ram: { hp: 240, damage: 0, siege: 200, speed: 3, radius: 0.75, reload: 2 },
+  ram: { hp: 240, damage: 0, siege: 80, speed: 3, radius: 0.75, reload: 2 },
   // Sleeps somewhere on the map until a town feeds him. His hammer catches everyone round the blow
   giant: { hp: 1000, damage: 30, reach: 2.5, speed: MARCH_SPEED, radius: 1.1, reload: 2.6 },
   bear: { hp: 120, damage: 7.2, speed: 3, radius: 0.8 },
@@ -595,7 +607,7 @@ const HELP_RANGE = 8;           // idle fighters this close come to a friend's a
 const WINDUP = 0.3;             // from the start of a swing to the moment it lands
 const GIANT_COST = { food: 2000 };
 const SWING_TIME = WINDUP * 2;
-const TRAIN_TIMES = { villager: 10, scout: 12, soldier: 14, archer: 12, musketeer: 22, knight: 30, horseman: 18, horseArcher: 20, boat: 14, warboat: 24, cannon: 36, culverin: 40, ram: 30 };
+const TRAIN_TIMES = { villager: 10, scout: 12, soldier: 14, archer: 16, musketeer: 22, knight: 30, horseman: 18, horseArcher: 20, boat: 14, warboat: 24, cannon: 36, culverin: 40, ram: 30 };
 const MAX_QUEUE = 5;
 const BUILDING_GAP = 0;        // buildings may stand edge to edge
 const BUILDINGS = {
@@ -623,9 +635,9 @@ const BUILDINGS = {
   barracks: { size: 5, buildTime: 16 },
 };
 // How much battering each building takes
-const BUILDING_HP = { townCenter: 1500, fortress: 2000, house: 200, mill: 250, barracks: 400, dock: 300, wall: 300,
-  gate: 300, lumberCamp: 200, miningCamp: 200, mine: 400, market: 300, cottonFarm: 300, bridge: 400, stable: 400, workshop: 400,
-  blacksmith: 350, tower: 500, healer: 250, lighthouse: 450, huntingLodge: 250, library: 600 };
+const BUILDING_HP = { townCenter: 2400, fortress: 3500, house: 400, mill: 450, barracks: 800, dock: 500, wall: 300,
+  gate: 300, lumberCamp: 300, miningCamp: 300, mine: 600, market: 600, cottonFarm: 450, bridge: 500, stable: 800, workshop: 800,
+  blacksmith: 700, tower: 800, healer: 450, lighthouse: 600, huntingLodge: 400, library: 900 };
 const ARROW_SPEED = 22;
 // How steady each shooter's aim is; it drops with distance and against a target on the move
 const ACCURACY = { archer: 0.95, horseArcher: 0.8, musketeer: 0.95, warboat: 0.8 };
@@ -650,6 +662,25 @@ const AI_LEVELS = {
 };
 const MILITARY = ['soldier', 'archer', 'horseman', 'horseArcher', 'knight', 'musketeer', 'cannon', 'culverin', 'ram'];
 
+// ---------- Numbers that used to live next to the code that uses them ----------
+// Population: every unit takes room, a town center gives 10 and a house 5, and no one may pass 150
+const POP_MAX = 150, POP_PER_CENTRE = 10, POP_PER_HOUSE = 5, POP_PER_AGE = 10;
+const DEFAULT_TRAIN_TIME = 12;          // seconds, for a unit that is not in TRAIN_TIMES
+const TOWN_QUEUE = 10;                  // a town center queues more than other buildings (MAX_QUEUE)
+const COTTON_GIN = 1.25;                // the cotton gin: more gold from the cotton farm
+// How far each unit sees (squares); a hilltop adds HIGH_SIGHT and its shooters hit harder
+const SIGHT = { discoverer: 16, scout: 15, villager: 9, soldier: 10, archer: 11, horseman: 12, horseArcher: 12, knight: 12, musketeer: 12,
+  boat: 10, warboat: 12, cannon: 10, culverin: 13, ram: 7 };
+const BUILDING_SIGHT = { unfinished: 4, townCenter: 21, shooter: 5, barrier: 6, other: 9 };     // added to half its size, or to a tower's range
+const LIGHTHOUSE_SIGHT = 22, LIGHTHOUSE_WIDE = 31;      // twice the area from a hilltop
+const HIGH_BONUS = 1.25, HIGH_SIGHT = 4;
+// Hunting: a deer has 70 health, so a villager needs two arrows
+const HUNT_DAMAGE = 36, HUNT_RANGE = 8, DEER_FOOD = 100;
+const DEER_HERD = 14, DEER_RUN = 14, DEER_SPOOK = 5, DEER_WALK = 1.1;
+const LODGE_MEAT = 0.25;                // meat dropped at a hunting lodge is worth this much more
+// What the library's techs do
+const LIBRARY = { carry: 1.5, sight: 2, meat: 0.25, training: 1.2, ages: 1.25 };
+
 // ---------- Settings ----------
 let MAP_SIZE = 160;             // the lobby can choose a bigger one (buildWorld)
 const BIG_MAP = 480;
@@ -668,8 +699,6 @@ const FORDS = [];               // no natural crossings: build a bridge
 const FORD_HALF = 4.5;
 const SAME_TYPE_RADIUS = 30;    // reach of a double click
 const DOUBLE_PRESS = 350;       // milliseconds
-// Population: every unit takes room, a town center gives 10 and a house 5, and no one may pass 150
-const POP_MAX = 150, POP_PER_CENTRE = 10, POP_PER_HOUSE = 5, POP_PER_AGE = 10;
 const popCost = type => POP_COST[type] ?? 1;
 const upgradeNote = key => { const u = UPGRADES[key];
   return u.stat === 'damage' ? ` (+${Math.round((UPGRADE - 1) * 100)}% damage)` : u.stat === 'hp' ? ` (+${Math.round((UPGRADE - 1) * 100)}% health)`
@@ -683,6 +712,10 @@ const makePlayer = (name, color, team) => ({ name, color, team, stock: { ...STAR
   age: 1, advancing: null, ringing: false, out: false });
 const players = [];             // filled in when the game starts
 let me = makePlayer('Blue', BLUE, 1);   // the player at this screen
+// Where the time goes: lap('name') adds the time since the last lap to that name (the meter shows milliseconds per frame)
+const timings = {};
+let lapAt = performance.now();
+const lap = name => { const now = performance.now(); timings[name] = (timings[name] ?? 0) + now - lapAt; lapAt = now; };
 let started = false;
 let guest = false;              // true when another browser is running the game
 let nextId = 1;                 // every unit, building, resource and bear has its own number
@@ -1217,14 +1250,14 @@ function mergeGeometries(list) {
   return merged;
 }
 
-function makeLod(unit) {
+function makeLod(unit, animal = false) {
   if (unit.lod) {
     unit.group.remove(unit.lod);
     freeShape(unit.lod.geometry);
     for (const part of unit.lodParts ?? []) part.visible = true;
   }
   Object.assign(unit, { lod: null, lodParts: [], lodOn: false });
-  if (!(unit.rig || unit.mount) || !unit.damage || INSTANCED.includes(unit.type)) return;     // drawn together instead
+  if (!animal && (!(unit.rig || unit.mount) || !unit.damage || INSTANCED.includes(unit.type))) return;     // drawn together instead
   const { group } = unit;
   group.updateMatrixWorld(true);
   const inverse = new THREE.Matrix4().copy(group.matrixWorld).invert(), geometries = [], parts = [];
@@ -1243,7 +1276,7 @@ function makeLod(unit) {
   if (geometries.length < 3) return;
   unit.lod = new THREE.Mesh(shareShape(mergeGeometries(geometries)), material);
   unit.lod.visible = false;
-  unit.lod.userData.unit = unit;
+  if (animal) unit.lod.userData.bear = unit; else unit.lod.userData.unit = unit;
   unit.lodParts = parts;
   group.add(unit.lod);
   for (const g of geometries) g.dispose();
@@ -1324,6 +1357,10 @@ function updateCrowd(dt) {
   crowded = near > (crowded ? 48 : 60);
   for (const u of units) {
     if (u.lod) showLod(u, !(lab && !lab.saveSpeed) && (crowded || Math.hypot(u.group.position.x - cameraFocus.x, u.group.position.z - cameraFocus.z) > 55));
+  }
+  // bears, deer and guardians: nearer than 40 they keep their swinging legs, further they are one frozen piece
+  for (const a of bears) {
+    if (a.lod) showLod(a, Math.hypot(a.group.position.x - cameraFocus.x, a.group.position.z - cameraFocus.z) > 40);
   }
 }
 
@@ -1461,28 +1498,27 @@ function spawn(type, x, z, player) {
 }
 // Paid in XP, they arrive at the town center's door
 function sendShipment(player, building, name) {
-  const { unit, count } = SHIPMENTS[name];
-  if (popUsed(player) + popCost(unit) * count > popCap(player)) return tell(player, 'Not enough room for them: build a house');
+  const { kind, amount } = SHIPMENTS[name];
   if (!pay(COSTS[name], player)) return;
-  for (let i = 0; i < count; i++) spawn(unit, building.x + (i - (count - 1) / 2) * 1.7, building.z + building.half + 3, player);
-  tell(player, `Your shipment has arrived: ${count} ${TITLES[unit].toLowerCase()}s`);
+  // crates stand in a row in front of the door, five to a row
+  const front = building.z + building.half + 3;
+  const waiting = nodes.filter(n => n.crate && Math.hypot(n.x - building.x, n.z - front) < 8).length;
+  createCrate(kind, building.x + ((waiting % 5) - 2) * 2.4, front + Math.floor(waiting / 5) * 2.4, amount);
+  tell(player, `A crate of ${kind === 'metal' ? 'iron' : kind} has arrived at your town center`);
   if (player === me) showStock();
-  updateStatus();
 }
 const needsAge = key => `Needs the ${AGES[AGE_OF[key] - 1].name} age`;
 COSTS.advance = AGES[1].cost;
 // Buildings that villagers work at: where they stand, what is solid in the middle, what they make
 const WORKPLACES = {
   cottonFarm: { spots: COTTON_SPOTS, core: FARMHOUSE_HALF, kind: 'gold', sparkle: 0xf2c230,
-    rate: owner => COTTON_RATE * (owner.upgrades.has('cottonGin') ? 1.25 : 1), going: 'Walking to the cotton', doing: 'Picking cotton' },
+    rate: owner => COTTON_RATE * (owner.upgrades.has('cottonGin') ? COTTON_GIN : 1), going: 'Walking to the cotton', doing: 'Picking cotton' },
   mill: { spots: MILL_SPOTS, core: 2, kind: 'food', sparkle: 0xe8d27a,
     rate: owner => MILL_RATE * (owner.upgrades.has('millPlough') ? 1.15 : 1) * (owner.upgrades.has('millSails') ? 1.15 : 1),
     going: 'Walking to the mill', doing: 'Harvesting wheat' },
 };
 const attackKind = type => ATTACK_KIND[type] ?? 'melee';
 const armorOf = (type, kind) => kind === 'siege' ? 0 : Math.round((ARMOR[type]?.[kind] ?? 0) * ARMOR_SCALE * 10) / 10;
-const HUNT_DAMAGE = 36, HUNT_RANGE = 8, DEER_FOOD = 100;       // a deer has 70 health, so a villager needs two arrows
-const DEER_HERD = 14, DEER_RUN = 14, DEER_SPOOK = 5, DEER_WALK = 1.1;
 const matchup = (attacker, victim) => {
   const m = MATCHUPS[attacker];
   if (!m) return 1;
@@ -1493,8 +1529,8 @@ const strongAgainst = type => MATCHUPS[type] ? [
   ...MATCHUPS[type].rules.map(([group, factor]) => `x${factor} ${GROUP_NAMES[group]}`),
   ...(MATCHUPS[type].other !== 1 ? [`x${MATCHUPS[type].other} everything else`] : [])].join(', ') : '';
 const GIANT_WINDUP = 1.25, GIANT_SLAM = 3, GIANT_SHOW = 2.4;      // his slow swing, how wide it lands, how long it plays
-const trainTime = type => TRAIN_TIMES[type] ?? 12;      // seconds to make one
-const queueMax = building => building.type === 'townCenter' ? 10 : MAX_QUEUE;
+const trainTime = type => TRAIN_TIMES[type] ?? DEFAULT_TRAIN_TIME;      // seconds to make one
+const queueMax = building => building.type === 'townCenter' ? TOWN_QUEUE : MAX_QUEUE;
 
 // ---------- Scene ----------
 // ---------- Fog of war ----------
@@ -5533,6 +5569,38 @@ function createNode(kind, x, z) {
   nodes.push({ kind, group, x, z, radius: kind === 'gold' || kind === 'metal' ? 1.8 : 0.7, left: max, max, id: nextId++ });
 }
 
+// A shipping crate: planks and corner posts, the goods showing through the open top
+function crateGroup(kind) {
+  const goods = { food: [[0xd63b5b, 0.5], [0xf2c230, 0.5], [0x8fbf4a, 0.4]], wood: [[0x8a5a2b, 0.6], [0xa87d4a, 0.6], [0x6e4a28, 0.5]],
+    gold: [[0xf2c230, 0.6], [0xffd84a, 0.6], [0xe0a82a, 0.5]], metal: [[0xb9cbdc, 0.6], [0x9fb2c4, 0.6], [0x7d8e9e, 0.5]] }[kind];
+  const parts = [[1.5, 0.12, 1.5, 0x7a5430, 0, 0.06, 0],                                       // floor
+    [1.5, 0.9, 0.1, 0xb88a4a, 0, 0.55, 0.7], [1.5, 0.9, 0.1, 0xb88a4a, 0, 0.55, -0.7],        // walls
+    [0.1, 0.9, 1.5, 0xa87d3f, 0.7, 0.55, 0], [0.1, 0.9, 1.5, 0xa87d3f, -0.7, 0.55, 0],
+    [1.52, 0.1, 0.16, 0x6e4a28, 0, 0.3, 0.72], [1.52, 0.1, 0.16, 0x6e4a28, 0, 0.8, 0.72],       // plank bands
+    [1.52, 0.1, 0.16, 0x6e4a28, 0, 0.3, -0.72], [1.52, 0.1, 0.16, 0x6e4a28, 0, 0.8, -0.72],
+    ...[-0.72, 0.72].flatMap(x => [-0.72, 0.72].map(z => [0.16, 1.04, 0.16, 0x5c3d22, x, 0.57, z])),   // corner posts
+    [1.0, 0.03, 0.14, 0xe9dfc0, 0, 0.58, 0.77]];                                                // a paper label
+  goods.forEach(([color, size], i) => {
+    for (const [dx, dz] of [[-0.3, -0.25], [0.3, -0.2], [0, 0.3], [-0.35, 0.3], [0.35, 0.3]].slice(0, 3 + (i % 2) * 2)) {
+      parts.push([size, size * 0.8, size, color, dx + (i - 1) * 0.1, 1.0 + i * 0.1, dz]);
+    }
+  });
+  return fromBoxes(parts).group;
+}
+
+// A crate on the ground, to be unpacked by villagers like any other source of goods
+function createCrate(kind, x, z, amount) {
+  const group = crateGroup(kind);
+  group.rotation.y = (hash(Math.round(x * 3), Math.round(z * 3), 81) - 0.5) * 0.5;
+  group.position.set(x, heightAt(x, z), z);
+  scene.add(group);
+  treeGrid = null;
+  navGrids = {};
+  const node = { kind, crate: true, group, x, z, radius: 1.2, left: amount, max: amount, id: nextId++ };
+  nodes.push(node);
+  return node;
+}
+
 // Fish of little cubes, nose along +x: grey river fish and salmon, the tail apart so that it can wag
 const FISH_KINDS = [{ back: 0xb9561f, side: 0xf2a15a, belly: 0xffd9b0 }, { back: 0x2f5668, side: 0x8fb4c6, belly: 0xe2eff5 }];
 const fishShapes = [];
@@ -5760,25 +5828,67 @@ function enginePick(near, ring, gap, tries = 400) {
   return null;
 }
 
-// Ore, berries and bears further out, a share for every town so no one is short: metal in every pile,
-// and gold in about half, but at least one gold pile for each town.
+// Ore, berries and bears further out, the SAME share for every town: the same number of piles, the same ones with gold,
+// all within the same distance. A town whose first tries fail looks further out (and closer packed) rather than go short.
 function enginePiles() {
-  const rich = HEART >= 480 ? 3 : HEART >= 320 ? 2 : 0, close = HEART >= 480 ? [38, 90] : [34, 70];
+  const rich = HEART >= 480 ? 3 : HEART >= 320 ? 2 : 0;
+  // the piles sit in set bands: one close to home, one further, one far, and the same bands for every town
+  const bands = HEART >= 480 ? [[32, 46], [46, 64], [64, 90]] : [[32, 46], [46, 68]];
+  const berryPatches = HEART >= 320 ? 1 + (HEART >= 480) : 0, bearSpots = HEART >= 320 ? 2 : 0;
+  // each try widens the ring a little and allows the pieces to sit closer
+  const find = (start, ring, gap) => {
+    for (const [wider, tighter] of [[1, 1], [1.2, 0.85], [1.45, 0.7], [1.8, 0.55]]) {
+      const spot = enginePick(start, [ring[0], ring[1] * wider], gap * tighter);
+      if (spot) return spot;
+    }
+    return null;
+  };
+  ENGINE.share = [];
   for (const start of STARTS) {
+    const share = { gold: 0, metal: 0, berries: 0, bears: 0 };
     for (let i = 0; i < rich; i++) {
-      const spot = enginePick(start, close, 22);
+      const spot = find(start, bands[i], 22);
       if (!spot) continue;
-      if (i === 0 || Math.random() < 0.4) createNode('gold', spot[0] - ORE_APART, spot[1]);
+      if (i % 2 === 0) { createNode('gold', spot[0] - ORE_APART, spot[1]); share.gold++; }       // gold in every other pile, the first one for sure
       createNode('metal', spot[0] + ORE_APART, spot[1]);
+      share.metal++;
     }
-    for (let i = 0; i < (HEART >= 320 ? 1 + (HEART >= 480) : 0); i++) {
-      const spot = enginePick(start, [30, 70], 16);
-      if (spot) for (const [dx, dz] of BERRY_PATCH) createNode('food', spot[0] + dx, spot[1] + dz);
+    for (let i = 0; i < berryPatches; i++) {
+      const spot = find(start, [30, 70], 16);
+      if (!spot) continue;
+      for (const [dx, dz] of BERRY_PATCH) createNode('food', spot[0] + dx, spot[1] + dz);
+      share.berries++;
     }
-    for (let i = 0; i < (HEART >= 320 ? 2 : 0); i++) {
-      const spot = enginePick(start, [34, 80], 20);
-      if (spot) wildBears.push(spot);
+    for (let i = 0; i < bearSpots; i++) {
+      const spot = find(start, [34, 80], 20);
+      if (!spot) continue;
+      wildBears.push(spot);
+      share.bears++;
     }
+    ENGINE.share.push(share);
+  }
+  engineContested();
+}
+
+// Rich piles out between the towns for anyone brave enough to take them: one in the middle of everything, and on the big map
+// one halfway between each pair of neighbours. Each is a cluster of two gold and two iron.
+function engineContested() {
+  ENGINE.contested = 0;
+  if (HEART < 320 || STARTS.length < 2) return;
+  const middles = [{ x: STARTS.reduce((s, t) => s + t.x, 0) / STARTS.length, z: STARTS.reduce((s, t) => s + t.z, 0) / STARTS.length }];
+  if (HEART >= 480) {
+    const seen = new Set();
+    for (const a of STARTS) {
+      const b = STARTS.filter(t => t !== a).sort((u, v) => Math.hypot(u.x - a.x, u.z - a.z) - Math.hypot(v.x - a.x, v.z - a.z))[0];
+      const key = [STARTS.indexOf(a), STARTS.indexOf(b)].sort().join();
+      if (!seen.has(key)) { seen.add(key); middles.push({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 }); }
+    }
+  }
+  for (const m of middles) {
+    const spot = [[0, 14], [14, 30], [30, 50]].map(ring => enginePick(m, ring, 18)).find(Boolean);
+    if (!spot) continue;
+    for (const [dx, dz, kind] of [[-ORE_APART, -1.6, 'gold'], [-ORE_APART, 1.6, 'gold'], [ORE_APART, -1.6, 'metal'], [ORE_APART, 1.6, 'metal']]) createNode(kind, spot[0] + dx, spot[1] + dz);
+    ENGINE.contested++;
   }
 }
 
@@ -5859,7 +5969,6 @@ const ROCK = 1, LAKE = 2, BLOCK = 2;
 // Hills are rounded: a flat top with grassy slopes all round, so they can be climbed from any side.
 // Each is { x, z, sx, sz, flat, slope, p, q }: sx and sz mirror its outline, p and q shape it.
 const HILL_HEIGHT = 3.2;
-const HIGH_BONUS = 1.25, HIGH_SIGHT = 4;
 const solid = kind => kind > 0;
 let hills = [];
 function heightAt(x, z) {
@@ -6563,11 +6672,14 @@ function generateLand() {
   // running through it, so an army has to funnel through a gap a dozen units wide
   function raiseChokes() {
     ENGINE.params.chokes = [];
+    // every choke is the same size and the same distance from the river, so neither side of the river gets the better road;
+    // a road whose twin on the other bank cannot be walled is left open on both banks
+    const reachX = RIVER_HALF + 14 + rand() * 12, length = 22 + rand() * 8, thick = 2 + Math.floor(rand() * 2);
+    const spot = (row, side) => { const z0 = row * roadV(0), xc = riverX(z0) + side * reachX; return [xc, row * roadV(xc)]; };
+    const fits = (row, side) => { const [xc, roadZ] = spot(row, side); return inHeart(xc, roadZ) && !STARTS.some(st => Math.hypot(xc - st.x, roadZ - st.z) < home + 14); };
     for (const row of [-1, 1]) for (const side of [-1, 1]) {
-      const reachX = RIVER_HALF + 14 + rand() * 12;
-      const z0 = row * roadV(0), xc = riverX(z0) + side * reachX;
-      const roadZ = row * roadV(xc), length = 22 + rand() * 8, thick = 2 + Math.floor(rand() * 2);
-      if (!inHeart(xc, roadZ) || STARTS.some(st => Math.hypot(xc - st.x, roadZ - st.z) < home + 14)) continue;
+      if (!fits(row, -1) || !fits(row, 1)) continue;
+      const [xc, roadZ] = spot(row, side);
       let walled = 0;
       for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
         const [x, z] = centre(i + lo, j + lo);
@@ -7133,7 +7245,25 @@ function placeSites() {
   }
   if (ENGINE.on) {                       // not mirrored: scattered ruins, spaced apart, each with its own prize
     const count = Math.round(HEART / 80);
-    for (let i = 0; i < count; i++) {
+    // every town gets the same number of ruins at the same distance, with the same prizes; the ones left over lie anywhere
+    const each = Math.floor(count / STARTS.length);
+    ENGINE.ruins = STARTS.map(() => 0);
+    for (let i = 0; i < each; i++) {
+      STARTS.forEach((start, k) => {
+        let spot = null;
+        for (const [wider, tighter] of [[1, 1], [1.25, 0.85], [1.6, 0.7], [2, 0.55]]) {
+          for (let t = 0; t < 40 && !spot; t++) {
+            const pick = enginePick(start, [44, 70 * wider], 30 * tighter, 10);
+            if (pick && level(pick[0], pick[1], 2)) spot = pick;
+          }
+          if (spot) break;
+        }
+        if (!spot) return;
+        createSite('ruin', spot[0], spot[1]).reward = (i * 2) % REWARDS.length;
+        ENGINE.ruins[k]++;
+      });
+    }
+    for (let i = each * STARTS.length; i < count; i++) {
       let spot = null;
       for (let t = 0; t < 80 && !spot; t++) {
         const pick = enginePick(null, [0, 0], 30, 40);
@@ -7902,6 +8032,7 @@ function createBear(x, z) {
   group.add(bear.healthBar);
   group.position.set(x, 0, z);
   scene.add(group);
+  makeLod(bear, true);
   bear.id = nextId++;
   bears.push(bear);
 }
@@ -8001,6 +8132,7 @@ function createDeer(x, z, stag = Math.random() < 0.4, force = false) {
   root.add(deer.healthBar);
   root.position.set(x, 0, z);
   scene.add(root);
+  makeLod(deer, true);
   deer.id = nextId++;
   bears.push(deer);
   return deer;
@@ -8297,6 +8429,7 @@ function createGuard(x, z, kind, site) {
   group.add(guard.healthBar);
   group.position.set(x, 0, z);
   scene.add(group);
+  makeLod(guard, true);
   guard.id = nextId++;
   bears.push(guard);
   return guard;
@@ -8840,9 +8973,10 @@ ringButton.style.cssText = 'margin-top:6px;font:12px monospace;cursor:pointer';
 ringButton.onclick = () => { openRing(); ringButton.blur(); };
 meter.append(meterText, ringButton);
 document.body.appendChild(meter);
-let meterHidden = false, meterFrame = 0, frames = 0, slowest = 0, meterSince = 0, pathMapMs = 0;
+let showTimings = true, meterHidden = false, meterFrame = 0, frames = 0, slowest = 0, meterSince = 0, pathMapMs = 0;
 addEventListener('keydown', e => {
   if (e.code === 'Backslash' && e.target.tagName !== 'INPUT') meterHidden = !meterHidden;
+  if (e.code === 'KeyT' && e.shiftKey && e.target.tagName !== 'INPUT') showTimings = !showTimings;
 });
 function showMeter() {
   const now = performance.now();
@@ -8861,12 +8995,42 @@ function showMeter() {
     `Draw calls      ${calls}`,
     `Triangles       ${Math.round(triangles / 1000)}k`,
     `Path map build  ${Math.round(pathMapMs)} ms`,
+    ...(showTimings ? ['', 'ms per frame (Shift+T hides)', ...Object.entries(timings).filter(([, ms]) => ms / frames >= 0.05).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([name, ms]) => `${name.padEnd(14)}${(ms / frames).toFixed(1)}`)] : []),
     ...(performance.memory ? [`Memory          ${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB`] : []),
   ].join('\n');
   ringButton.style.display = guest || players.some(p => p.friend) ? 'none' : 'block';
   frames = slowest = 0;
+  for (const k in timings) timings[k] = 0;
   meterSince = now;
 }
+
+// ---------- Map report (F9) ----------
+// How the world was made: the seed, every try and its fairness score, what each town got, and what each step took and added
+const mapReport = document.createElement('div');
+mapReport.style.cssText = 'position:fixed;right:10px;top:10px;z-index:30;display:none;background:rgba(0,0,0,.85);color:#fff;font:12px monospace;padding:8px 10px;border-radius:4px;white-space:pre;max-height:90vh;overflow:auto';
+document.body.appendChild(mapReport);
+function showMapReport() {
+  const E = ENGINE, lines = [];
+  if (!E.on) lines.push('Classic map: every town is a mirror of the others, so there is nothing to score.');
+  else {
+    lines.push(`Engine map ${HEART}  seed ${E.seed}`);
+    lines.push(`Tries: ${(E.tries ?? []).map(t => `${t.score}${t.stuck ? ' (stuck)' : ''}`).join(', ')}   needs ${typeof FAIR_MIN === 'number' ? FAIR_MIN : '?'}`);
+    if (E.fairness) lines.push(`Fairness ${E.fairness.score} / 100`, ...Object.entries(E.fairness.parts).map(([k, v]) => `  lost for ${k.padEnd(10)} ${v}`));
+    lines.push('', 'Per town: gold  iron  berries  bears  ruins');
+    (E.share ?? []).forEach((s, i) => lines.push(`  town ${i + 1}    ${String(s.gold).padStart(3)}  ${String(s.metal).padStart(4)}  ${String(s.berries).padStart(7)}  ${String(s.bears).padStart(5)}  ${String(E.ruins?.[i] ?? '-').padStart(5)}`));
+    lines.push(`Contested piles ${E.contested ?? 0}   choke walls ${(E.params.chokes ?? []).length}   streams ${(E.params.streams ?? []).length}`);
+    lines.push('', 'Steps (ms, then what the world held after it)');
+    for (const s of E.log ?? []) lines.push(`  ${s.name.slice(0, 38).padEnd(38)} ${String(Math.round(s.ms)).padStart(5)}  ${s.nodes} nodes ${s.sites} sites ${s.bears} animals`);
+  }
+  lines.push('', 'F9 hides this');
+  mapReport.textContent = lines.join('\n');
+}
+addEventListener('keydown', e => {
+  if (e.code !== 'F9' || !started) return;
+  e.preventDefault();
+  mapReport.style.display = mapReport.style.display === 'none' ? 'block' : 'none';
+  if (mapReport.style.display === 'block') showMapReport();
+});
 
 // ---------- The world ----------
 // Made once when the page opens, and again if the game is to be played on another size
@@ -8954,12 +9118,16 @@ async function buildWorldWithProgress(size, terrain, layout, seed, engine = fals
   const bar = document.getElementById('loadingBar'), label = document.getElementById('loadingLabel'), screen = document.getElementById('loading');
   screen.hidden = false;
   const steps = worldSteps(size, terrain, layout, seed);
+  const log = [];                                       // what each step took and what the world held after it (F9 shows it)
   for (const [i, [name, work]] of steps.entries()) {
     label.textContent = name + '...';
     bar.style.width = `${Math.round(i / steps.length * 100)}%`;
     await nextFrame();
+    const began = performance.now();
     seed === null ? work() : withSeed(seed + i * 7919, work);
+    log.push({ name, ms: performance.now() - began, nodes: nodes.length, bears: bears.length, sites: sites.length });
   }
+  ENGINE.log = log;
   bar.style.width = '100%';
   await nextFrame();
   screen.hidden = true;
@@ -9019,7 +9187,7 @@ function treeExposed(tree, v) {
 
 // Send someone to a buried tree and they chop the nearest one on the edge of the forest
 function edgeTree(tree, v) {
-  if (!tree || tree.kind !== 'wood' || !v || treeExposed(tree, v)) return tree;
+  if (!tree || tree.kind !== 'wood' || tree.crate || !v || treeExposed(tree, v)) return tree;
   return nodes.filter(n => n.kind === 'wood' && n.left > 0 && Math.hypot(n.x - tree.x, n.z - tree.z) < 30)
     .sort((a, b) => Math.hypot(a.x - tree.x, a.z - tree.z) - Math.hypot(b.x - tree.x, b.z - tree.z))
     .find(n => treeExposed(n, v)) ?? tree;
@@ -10024,7 +10192,7 @@ function updateGathering(dt) {
       if (!drop) continue;
       if (drop.distance < (v.water ? 2 : 0.6)) {
         // Meat brought to a hunting lodge is worth a quarter more, and hunting lore adds another quarter
-        const bonus = v.cargo.meat ? (drop.building.type === 'huntingLodge' ? 0.25 : 0) + (v.owner.upgrades.has('libHunting') ? 0.25 : 0) : 0;
+        const bonus = v.cargo.meat ? (drop.building.type === 'huntingLodge' ? LODGE_MEAT : 0) + (v.owner.upgrades.has('libHunting') ? LIBRARY.meat : 0) : 0;
         v.owner.stock[v.cargo.kind] += Math.round(v.cargo.amount * (1 + bonus));
         v.cargo.amount = 0;
         v.cargo.meat = false;
@@ -10424,7 +10592,7 @@ const BUILDING_NOTES = { fortress: 'Shoots bears; people can shelter inside', lu
   huntingLodge: 'Hunters drop meat here: +25% food', library: 'Research that helps everyone',
   healer: 'Heals units nearby', lighthouse: 'Sees far; twice the area from a hill' };
 const TITLES = { giant: 'War giant', discoverer: 'Discoverer', culverin: 'Long cannon', ram: 'Battering ram', villager: 'Villager', soldier: 'Soldier', archer: 'Archer', boat: 'Fishing boat', warboat: 'War boat',
-  horseman: 'Horseman', horseArcher: 'Horse archer', cannon: 'Cannon', knight: 'Knight', musketeer: 'Musketeer' };
+  horseman: 'Horseman', horseArcher: 'Horse archer', cannon: 'Cannon', knight: 'Knight', musketeer: 'Musketeer', scout: 'Scout', bear: 'Bear' };
 
 function activity(v) {
   if (v.shift > 0) return v.hitched ? 'Hitching the horses' : 'Setting up to fire';
@@ -10434,6 +10602,7 @@ function activity(v) {
   if (v.gather) {
     if (v.gather.fish) return 'Fishing';
     if (v.gather.meat) return 'Butchering a deer';
+    if (v.gather.crate) return 'Unpacking a crate';
     return { wood: 'Chopping wood', gold: 'Mining gold', metal: 'Mining metal', food: 'Picking berries' }[v.gather.kind];
   }
   if (v.job) return 'Building';
@@ -10493,14 +10662,21 @@ function setStatsHtml(html) {
   statsPanel.innerHTML = html;
 }
 
+let inspected = null;       // an enemy or friend's unit you clicked: shown in the card, never ordered
 function updateStats() {
-  const selected = selectedUnits();
+  let selected = selectedUnits();
+  if (inspected && !units.includes(inspected) && !bears.includes(inspected)) inspected = null;
+  if (!selected.length && !activeBuilding && inspected) selected = [inspected];
   statsPanel.hidden = selected.length === 0 && !activeBuilding;
   if (statsPanel.hidden) return;
   if (!selected.length) {
     const b = activeBuilding;
     const builders = units.filter(v => v.job === b).length;
     const lines = [BUILDING_NAMES[b.type]];
+    if (groupBuildings.length > 1 && groupBuildings.includes(b)) {
+      lines[0] = `${groupBuildings.length} ${BUILDING_NAMES[b.type].toLowerCase()}s selected`;
+      lines.push(`Queued in all: ${groupBuildings.reduce((sum, g) => sum + g.queue.length, 0)}`, 'A unit goes to the shortest queue');
+    }
     if (b.owner !== me) lines.push(`${b.owner.name} player (${b.owner.team === me.team ? 'ally' : 'enemy'})`);
     if (b.type === 'townCenter') lines.push(`${AGES[b.owner.age - 1].name} age (${b.owner.age} of ${AGES.length})`);
     if (b.type === 'townCenter' && b.owner === me && me.heroBack) lines.push(`Discoverer returns in ${Math.ceil(me.heroBack)}s`);
@@ -10543,7 +10719,7 @@ function updateStats() {
       ...(v.type === 'villager' || v.type === 'boat' ? [`Carrying: ${v.cargo.amount ? `${v.cargo.amount} ${v.cargo.kind}` : 'nothing'}`] : []),
       ...(v.type === 'warboat' ? [`Aboard: ${v.passengers.length} / ${CAPACITY.warboat}`] : []),
     ];
-    const html = `<div class="uname">${TITLES[v.type]}</div>` +
+    const html = `<div class="uname">${v.deer ? 'Deer' : v.guard ? 'Guardian' : TITLES[v.type]}</div>` + (v.owner !== me ? `<div class="head">${v.owner ? relation(v.owner) : 'Wild'}</div>` : '') +
       `<div class="hp"><div style="width:${Math.max(0, Math.min(100, v.hp / v.maxHp * 100))}%"></div><span>${Math.ceil(v.hp)} / ${v.maxHp}</span></div>` +
       `<div class="grid"><span>${v.siege ? 'Vs buildings' : 'Attack'}<b>${v.siege ?? Math.round(v.damage * shooterBonus(v) * 10) / 10}</b></span><span>Range<b>${rangeOf(v) ?? `melee ${v.reach ?? 0.5}`}</b></span>` +
       `<span>Armor<b>${armorOf(v.type, 'melee')} / ${armorOf(v.type, 'pierce')}</b></span><span>Speed<b>${isGun(v) ? fmt(v.speed * (v.hitched ? GUN_HITCHED : GUN_PUSH)) : v.speed}</b></span></div>` +
@@ -10554,14 +10730,17 @@ function updateStats() {
     return;
   }
   // A group: how many of each kind, and their health together
-  const lines = [`${selected.length} units`];
-  for (const type in TITLES) {
-    const count = selected.filter(v => v.type === type).length;
-    if (count) lines.push(`${TITLES[type]}: ${count}`);
-  }
-  lines.push(`Health: ${health(selected)}`);
-  setStatsText(lines.join('\n'));
+  // (click a kind to keep only those)
+  const rows = Object.keys(TITLES).map(type => [type, selected.filter(v => v.type === type)]).filter(([, list]) => list.length);
+  setStatsHtml(`<div class="uname">${selected.length} units</div>` +
+    `<div class="hp"><div style="width:${Math.max(0, Math.min(100, selected.reduce((s, v) => s + v.hp, 0) / selected.reduce((s, v) => s + v.maxHp, 0) * 100))}%"></div><span>${health(selected)}</span></div>` +
+    `<div class="chips">${rows.map(([type, list]) => `<span class="chip pick" data-type="${type}">${TITLES[type]} \u00d7${list.length}</span>`).join('')}</div>` +
+    `<div class="head">Click a kind to pick only those</div>`);
 }
+statsPanel.addEventListener('click', e => {
+  const type = e.target.closest?.('[data-type]')?.dataset.type;
+  if (type) selectOnly(selectedUnits().filter(v => v.type === type));
+});
 
 // ---------- Build menu ----------
 const menu = document.getElementById('menu');
@@ -10838,7 +11017,8 @@ function updateTrainButton() {
   const { queue, trained } = activeBuilding;
   for (const button of trainButtons) {
     const type = button.dataset.train;
-    const count = queue.filter(t => t === type).length;
+    const crew = groupBuildings.includes(activeBuilding) ? groupBuildings : [activeBuilding];
+    const count = crew.reduce((sum, b) => sum + b.queue.filter(t => t === type).length, 0);
     let label = UNIT_NAMES[type];
     if (count) label += ` x${count}`;
     if (queue[0] === type) label += ` ${Math.floor(trained / trainTime(type) * 100)}%`;
@@ -10923,18 +11103,17 @@ function train(type) {
   if (!TRAINS[building?.type]?.includes(type) || building.owner !== me) return;
   const crew = groupBuildings.filter(b => buildings.includes(b) && b.progress >= 1 && TRAINS[b.type]?.includes(type));
   if (crew.length < 2 || !crew.includes(building)) return issue({ type: 'train', building: building.id, unit: type });
-  // Every selected building gets one, the emptiest queues first, for as long as the money and room last
-  const budget = { ...me.stock };
-  let room = popCap() - popUsed();
-  const queued = new Map(crew.map(b => [b, b.queue.length]));
-  for (const b of [...crew].sort((a, c) => queued.get(a) - queued.get(c))) {
-    if (queued.get(b) >= queueMax(b)) continue;
-    if (room < popCost(type) || !Object.entries(COSTS[type]).every(([k, v]) => budget[k] >= v)) break;
-    for (const [k, v] of Object.entries(COSTS[type])) budget[k] -= v;
-    room -= popCost(type);
-    issue({ type: 'train', building: b.id, unit: type });
-  }
+  // One press makes ONE unit, in whichever selected building has the shortest queue (Shift: five presses, spread the same way)
+  const now = performance.now();
+  if (now - recentTrain.at > 600) recentTrain.sent.clear();
+  recentTrain.at = now;
+  const length = b => Math.max(b.queue.length, recentTrain.sent.get(b) ?? 0);
+  const open = crew.filter(b => length(b) < queueMax(b)).sort((a, c) => length(a) - length(c));
+  if (!open.length) return showMessage('Every queue is full');
+  recentTrain.sent.set(open[0], length(open[0]) + 1);       // a friend's game has not answered yet: count it ourselves
+  issue({ type: 'train', building: open[0].id, unit: type });
 }
+const recentTrain = { at: 0, sent: new Map() };
 
 // Adds a box to a unit that already exists
 function attach(unit, w, h, d, color, x, y, z, parent = unit.group) {
@@ -11199,7 +11378,7 @@ function updateSupport(building, dt) {
 
 function updateTraining(building, dt) {
   if (!building.queue?.length) return;
-  building.trained += dt * (building.owner.upgrades.has('libDrill') ? 1.2 : 1);
+  building.trained += dt * (building.owner.upgrades.has('libDrill') ? LIBRARY.training : 1);
   if (building.trained >= trainTime(building.queue[0])) {
     building.trained = 0;
     const type = building.queue.shift();
@@ -11264,7 +11443,7 @@ function startAdvance(player) {
 function updateAge(dt) {
   for (const player of players) {
     if (player.advancing === null) continue;
-    player.advancing += dt * (player.upgrades.has('libScholars') ? 1.25 : 1);
+    player.advancing += dt * (player.upgrades.has('libScholars') ? LIBRARY.ages : 1);
     if (player.advancing < AGES[player.age].time) {
       if (player === me) updateAdvanceButton();
       continue;
@@ -11338,6 +11517,7 @@ function addMenuPictures() {
     if (VOXEL_FOLK.includes(type) || VOXEL_RIDERS.includes(type) || VOXEL_SIEGE.includes(type) || VOXEL_BOATS.includes(type)) {
       voxelUnit(model);
       bake(model);
+      plainUnit(model);                 // a picture needs its own meshes, not a share of the crowd's
     }
     if (upgrade) LOOKS[upgrade](model);
     if (upgrade === 'tools') model.tools.wood.visible = true;
@@ -11419,7 +11599,7 @@ function addMenuPictures() {
       : button.dataset.gun ? unit('cannon')
       : button.dataset.feed ? unit('giant')
       : button.dataset.snipe ? unit('discoverer')
-      : SHIPMENTS[action] ? unit(SHIPMENTS[action].unit)
+      : SHIPMENTS[action] ? snap(crateGroup(SHIPMENTS[action].kind))
       : UPGRADES[action]?.unit ? unit(UPGRADES[action].unit, action)
       : actions[action]();
     const label = document.createElement('span');
@@ -11455,7 +11635,8 @@ function setRally(e) {
   if (!hit) return;
   const foe = pickAt(e, units.filter(u => isEnemy(activeBuilding, u)), 0.9, 30) ??
     buildingUnder().find(b => isEnemy(activeBuilding, b));
-  issue({ type: 'rally', building: activeBuilding.id, bear: bear?.id, node: node?.id, foe: foe?.id,
+  const gang = groupBuildings.includes(activeBuilding) ? groupBuildings : [activeBuilding];      // a selected group shares one rally point
+  for (const b of gang) issue({ type: 'rally', building: b.id, bear: bear?.id, node: node?.id, foe: foe?.id,
     site: site?.object.userData.building.id, x: hit.point.x, z: hit.point.z });
 }
 
@@ -11503,6 +11684,7 @@ function pressedTwice(id, time) {
 }
 
 function selectOnly(list) {
+  inspected = null;
   units.forEach(v => setSelected(v, false));
   list.forEach(v => setSelected(v, true));
   selectBuilding(null);
@@ -11551,8 +11733,18 @@ function switchPlayer() {
 
 function shortcut(e) {
   const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
-  if (digit && e.shiftKey) {
-    groups[digit] = selectedUnits();
+  if (digit && (e.ctrlKey || e.metaKey)) {                 // Ctrl+1-9 makes a group, Shift+1-9 adds to it
+    e.preventDefault();
+    groups[digit] = selectedUnits().filter(v => v.owner === me);
+    showMessage(`Group ${digit}: ${groups[digit].length} units`);
+  } else if (digit && e.altKey && e.shiftKey) {            // Alt+Shift+1-9 takes the selected units out of the group
+    groups[digit] = (groups[digit] ?? []).filter(v => !v.selected);
+    showMessage(`Group ${digit}: ${groups[digit].length} units`);
+  } else if (digit && e.altKey) {                          // Alt+1-9 looks at the group
+    e.preventDefault();
+    centreOn((groups[digit] ?? []).filter(v => units.includes(v)));
+  } else if (digit && e.shiftKey) {
+    groups[digit] = [...new Set([...(groups[digit] ?? []), ...selectedUnits().filter(v => v.owner === me)])];
     showMessage(`Group ${digit}: ${groups[digit].length} units`);
   } else if (digit) {
     const members = (groups[digit] ?? []).filter(v => units.includes(v) && v.owner === me);
@@ -11582,20 +11774,17 @@ let fogged = false;                             // the lobby's fog of war settin
 const memory = new Map();                       // things seen before -> a frozen copy while out of sight
 let fogClock = 0;
 
-const unitSight = u => SIGHT[u.type] + (u.owner.upgrades?.has('libMaps') ? 2 : 0);
-const SIGHT = { discoverer: 16, scout: 15, villager: 9, soldier: 10, archer: 11, horseman: 12, horseArcher: 12, knight: 12, musketeer: 12, boat: 10, warboat: 12,
-  cannon: 10, culverin: 13, ram: 7 };
+const unitSight = u => SIGHT[u.type] + (u.owner.upgrades?.has('libMaps') ? LIBRARY.sight : 0);
 function sightOf(b) {
   const high = heightAt(b.x, b.z) > 1;
-  if (b.type === 'lighthouse' && b.progress >= 1) return high ? LIGHTHOUSE_WIDE : LIGHTHOUSE_SIGHT;      // twice the area from a hilltop
+  if (b.type === 'lighthouse' && b.progress >= 1) return high ? LIGHTHOUSE_WIDE : LIGHTHOUSE_SIGHT;
   return baseSight(b) + (high ? HIGH_SIGHT : 0);
 }
-const LIGHTHOUSE_SIGHT = 22, LIGHTHOUSE_WIDE = 31;
 function baseSight(b) {
-  if (b.progress < 1) return b.half + 4;
-  if (b.type === 'townCenter') return 21;
-  if (b.type === 'tower' || b.type === 'fortress') return b.range + 5;
-  return isBarrier(b.type) ? 6 : b.half + 9;
+  if (b.progress < 1) return b.half + BUILDING_SIGHT.unfinished;
+  if (b.type === 'townCenter') return BUILDING_SIGHT.townCenter;
+  if (b.type === 'tower' || b.type === 'fortress') return b.range + BUILDING_SIGHT.shooter;
+  return isBarrier(b.type) ? BUILDING_SIGHT.barrier : b.half + BUILDING_SIGHT.other;
 }
 
 // Is any unit or building of this team watching the spot? (The host asks before firing.)
@@ -11669,6 +11858,7 @@ function reveal(item, parts, seen) {
   for (const part of parts) part.visible = seen;
 }
 
+let revealClock = 0;
 function updateFog(dt) {
   if (!started) return;
   fogUniforms.fogAmount.value = fogActive() ? 1 : 0;
@@ -11676,10 +11866,17 @@ function updateFog(dt) {
     fogClock = 0.2;
     lookAround();
   }
-  const current = new Set([...buildings, ...nodes]);
+  // What the fog hides of the trees, rocks and berries only changes as people walk about, so it is worked out five times a
+  // second (at once for a new one); in between each keeps what it was told, still minus the trees off the screen
+  const sweep = (revealClock -= dt) <= 0;
+  if (sweep) revealClock = 0.2;
   for (const node of nodes) {
-    reveal(node, [node.group], watched(node.x, node.z));
-    if (veiled.size && uncovered(node.x, node.z)) node.group.visible = true;
+    if (sweep || node.seen === undefined) {
+      node.seen = watched(node.x, node.z);
+      reveal(node, [node.group], node.seen);
+      node.veil = Boolean(veiled.size) && uncovered(node.x, node.z);
+    }
+    node.group.visible = (node.seen || node.veil) && !node.off;    // off: a tree off the screen (see cullTrees)
   }
   for (const b of buildings) {
     const h = b.half - 0.2;
@@ -11691,9 +11888,12 @@ function updateFog(dt) {
     for (const extra of b.stage?.extras ?? []) extra.visible = seen;
   }
   // Something that was destroyed out of sight stays on the map until you look again
-  for (const [item, still] of memory) {
-    if (current.has(item)) continue;
-    if (!still || watched(...still.spot)) forget(item);
+  if (sweep && memory.size) {
+    const current = new Set([...buildings, ...nodes]);
+    for (const [item, still] of memory) {
+      if (current.has(item)) continue;
+      if (!still || watched(...still.spot)) forget(item);
+    }
   }
   for (const u of units) u.group.visible = u.owner.team === me.team || watched(u.group.position.x, u.group.position.z);
   for (const bear of bears) bear.group.visible = watched(bear.group.position.x, bear.group.position.z);
@@ -11708,7 +11908,7 @@ function updateFog(dt) {
 function resetFog() {
   for (const item of [...memory.keys()]) forget(item);
   fogPixels.fill(0);
-  fogClock = 0;
+  fogClock = revealClock = 0;
   newToMe.clear();
   veiled.clear();
 }
@@ -11733,10 +11933,20 @@ const COMMANDS = {
   },
 
   // A right click with units selected: what it means depends on what was under the mouse
+  // Shift+right-click: one more stop on the unit's route (a unit standing still starts at once)
   order(player, c) {
     let chosen = unitsOf(player, c.units);
     if (!chosen.length) return;
+    if (c.queue && onMap(c.x, c.z) && !c.foe && !c.target && !c.prey && !c.friend && !c.tower && !c.cotton && !c.site && !c.source) {
+      for (const u of chosen.filter(v => !v.giant || true)) {
+        if (u.type === 'villager' && !u.path.length && !u.route?.length && u.gather) continue;
+        (u.route ??= []).push({ x: c.x, z: c.z, march: Boolean(c.march) && Boolean(u.damage || u.siege) });
+        u.patrol = null;
+      }
+      return;
+    }
     for (const u of chosen) {                                              // a new order replaces the old one
+      u.route = u.patrol = null;
       u.march = u.resume = u.chart = u.buildPost = null;
       u.cut = false;
       u.known = Boolean(c.seen);          // could the player see where they pointed?
@@ -11922,6 +12132,28 @@ const COMMANDS = {
     if (building === activeBuilding) updateTrainButton();
   },
 
+  // Walk the given route over and over: out along the points, then back to where they stood
+  patrol(player, c) {
+    for (const u of unitsOf(player, c.units)) {
+      if (u.type === 'villager' || u.water && !u.damage) continue;
+      const here = { x: u.group.position.x, z: u.group.position.z };
+      const points = (c.points ?? []).filter(q => onMap(q.x, q.z)).map(q => ({ x: q.x, z: q.z, march: Boolean(u.damage) }));
+      if (!points.length) continue;
+      u.patrol = [...points, { ...here, march: Boolean(u.damage) }];
+      u.route = u.patrol.map(q => ({ ...q }));
+    }
+  },
+
+  // Halt: drop the walk, the chase, the route and the job
+  stop(player, c) {
+    for (const u of unitsOf(player, c.units)) {
+      u.route = u.patrol = null;
+      u.march = u.resume = u.chart = u.buildPost = u.target = u.formGroup = null;
+      u.gather = u.farm = null;
+      if (!u.board && !u.unload) u.path = [];
+    }
+  },
+
   // Everything in a building's menu: upgrades, selling, the age, gates, bridges and shelters
   action(player, c) {
     const building = buildingOf(player, c.building);
@@ -11983,6 +12215,7 @@ function issue(command) {
     command.seen = explored(command.x, command.z);
   }
   const plain = JSON.parse(JSON.stringify(command));     // nothing but data
+  notePlan(plain);
   if (plain.type === 'order') marker.material.color.set(plain.march ? 0xff3b30 : 0xffff00);
   if (!guest) return execute(me, plain);
   if (!net?.host?.open) return showMessage('Not connected to the host');
@@ -12098,7 +12331,7 @@ canvas.addEventListener('pointerdown', e => {
     const turning = performance.now() < faceUntil && myGuns().length && hit && !foe && !aimed && !prey;
     faceUntil = 0;
     if (turning) return issue({ type: 'face', units: myGuns().map(u => u.id), x: hit.point.x, z: hit.point.z });
-    issue({ type: 'order', march: e.ctrlKey || e.altKey || e.metaKey, units: chosen.map(u => u.id), x: hit?.point.x, z: hit?.point.z,
+    issue({ type: 'order', march: e.ctrlKey || e.altKey || e.metaKey, queue: e.shiftKey, units: chosen.map(u => u.id), x: hit?.point.x, z: hit?.point.z,
       foe: foe?.id, target: aimed?.id, prey: prey?.id, friend: friend?.id, tower: tower?.id,
       cotton: cotton?.id, site: site?.id, source: source?.id });
   }
@@ -12125,7 +12358,7 @@ canvas.addEventListener('pointerup', e => {
     return;
   }
   if (e.button !== 0 || !dragStart) return;
-  if (!e.shiftKey) units.forEach(v => setSelected(v, false));
+  if (!e.shiftKey) { units.forEach(v => setSelected(v, false)); inspected = null; }
   const walls = e.shiftKey ? [...pickedWalls] : [];              // Shift adds to the walls picked
   selectBuilding(null);
 
@@ -12147,13 +12380,15 @@ canvas.addEventListener('pointerup', e => {
   } else {
     aim(e);
     // Include buildings so you cannot click units through them
-    const live = [...buildings, ...units].filter(item => item.group.visible);
+    const live = [...buildings, ...units, ...bears].filter(item => item.group.visible);
     const solid = live.map(item => item.group).concat(live.flatMap(item => item.foundation ?? []));
     const hit = raycaster.intersectObjects(solid)
       .find(h => !h.object.isSprite && h.object.geometry.type !== 'RingGeometry');
-    const { unit, building } = hit?.object.userData ?? {};
+    const { building } = hit?.object.userData ?? {};
+    const unit = hit?.object.userData.unit ?? hit?.object.userData.bear;
     if (unit) {
       if (unit.owner === me) setSelected(unit, true);
+      else { inspected = unit; selectBuilding(null); }                // someone else's unit: just look at its card
       if (unit.owner === me && pressedTwice(unit, e.timeStamp)) {
         const centre = unit.group.position;
         units.filter(v => v.owner === me && v.type === unit.type && v.group.position.distanceTo(centre) <= SAME_TYPE_RADIUS)
@@ -12249,6 +12484,7 @@ addEventListener('keydown', e => {
   keys.add(e.code);
   if (e.repeat) return;
   shortcut(e);
+  if (macro(e)) return;
   const times = e.shiftKey ? queueMax(activeBuilding ?? {}) : 1;
   const queue = type => { for (let i = 0; i < times; i++) train(type); };
   if (e.code === 'KeyH') startPlacing('house');
@@ -12490,6 +12726,190 @@ minimap.addEventListener('pointerdown', e => {
 minimap.addEventListener('pointermove', e => { if (minimap.hasPointerCapture(e.pointerId)) lookThere(e); });
 minimap.addEventListener('contextmenu', e => e.preventDefault());
 
+
+// ---------- Button tips ----------
+// Right-click a menu button for a small card about it (it never does the button's job)
+const tipCard = document.createElement('div');
+Object.assign(tipCard.style, { position: 'fixed', zIndex: 20, display: 'none', pointerEvents: 'none', background: 'rgba(40,24,10,.94)',
+  border: '2px solid #c9a35a', borderRadius: '6px', color: '#fff', font: '12px/1.35 sans-serif', padding: '6px 9px', maxWidth: '250px' });
+document.body.append(tipCard);
+const relation = owner => owner === me ? 'yours' : owner.team === me.team ? `${owner.name} (ally)` : `${owner.name} (enemy)`;
+
+// A tip over each menu button: what it is, what it does, how strong it is
+const costWords = cost => Object.entries(cost ?? {}).map(([k, n]) => `${n} ${k === 'metal' ? 'iron' : k}`).join(', ');
+function tipFor(button) {
+  const { build, train, action } = button.dataset;
+  const key = build ?? train ?? action;
+  if (build) {
+    const cost = costWords(COSTS[build]);
+    return [`<b>${BUILDING_NAMES[build] ?? build}</b>`, BUILDING_NOTES[build], cost && `Costs ${cost}`, BUILDING_HP[build] && `Health ${BUILDING_HP[build]} · builds in ${BUILDINGS[build]?.buildTime ?? '?'} s (one villager)`];
+  }
+  if (train) {
+    const s = STATS[train] ?? {};
+    const range = s.range ? ` · range ${s.range}` : '';
+    return [`<b>${TITLES[train] ?? train}</b>`, `Costs ${costWords(COSTS[train])} · ${popCost(train)} pop · trains in ${TRAIN_TIMES[train] ?? DEFAULT_TRAIN_TIME} s`,
+      `Health ${s.hp} · attack ${s.siege ?? s.damage}${range} · speed ${s.speed}`, `Armor ${armorOf(train, 'melee')} / ${armorOf(train, 'pierce')} (melee / pierce)`];
+  }
+  if (UPGRADES[key]) return [`<b>${UPGRADES[key].name}</b>`, upgradeNote(key).replace(/^ \(|\)$/g, ''), `Costs ${costWords(COSTS[key])}`, UPGRADES[key].needs && `Needs ${UPGRADES[UPGRADES[key].needs].name}`];
+  if (SHIPMENTS[key]) return [`<b>${SHIPMENTS[key].name}</b>`, 'A crate arrives at the town center; villagers unpack it', `Costs ${SHIPMENTS[key].xp} xp`];
+  if (key === 'advance') return [`<b>Advance to the next age</b>`, 'Unlocks new buildings, units and upgrades', `Costs ${costWords(COSTS.advance)}`];
+  return [];
+}
+menu.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  const button = e.target.closest('button');
+  const lines = button ? tipFor(button).filter(Boolean) : [];
+  if (!lines.length) { tipCard.style.display = 'none'; return; }
+  tipCard.innerHTML = lines.join('<br>');
+  tipCard.style.display = 'block';
+  const r = button.getBoundingClientRect();
+  tipCard.style.left = Math.max(4, Math.min(r.left, innerWidth - 260)) + 'px';
+  tipCard.style.top = Math.max(4, r.top - tipCard.offsetHeight - 8) + 'px';
+});
+addEventListener('pointerdown', () => { tipCard.style.display = 'none'; }, true);
+
+// ---------- Routes, patrol, finders ----------
+// Each unit keeps a list of stops (u.route); when it is standing free, it sets off for the next one
+function startLeg(u, point) {
+  moveUnits([u], point);
+  if (point.march && (u.damage || u.siege) && u.type !== 'villager') {
+    u.march = (u.formDest ?? u.path.at(-1))?.clone() ?? new THREE.Vector2(point.x, point.z);
+    u.marchTries = 0;
+  }
+}
+function updateRoutes() {
+  for (const u of units) {
+    if (!u.route && !u.patrol) continue;
+    if (u.board || u.unload || u.target || u.march || u.path.length) continue;
+    if (!u.route?.length && u.patrol) u.route = u.patrol.map(q => ({ ...q }));
+    if (!u.route?.length) { u.route = null; continue; }
+    startLeg(u, u.route.shift());
+  }
+}
+
+// This screen's own record of the stops it has given, so it can draw them (a friend's game does not send them)
+const plans = new Map();
+function notePlan(c) {
+  if (c.type === 'stop') { for (const id of c.units) plans.delete(id); return; }
+  if (c.type !== 'order' || c.x == null) return;
+  const queued = c.queue && !c.foe && !c.target && !c.prey && !c.friend && !c.tower && !c.cotton && !c.site && !c.source;
+  for (const id of c.units) plans.set(id, queued ? [...(plans.get(id) ?? []), { x: c.x, z: c.z }] : [{ x: c.x, z: c.z }]);
+}
+const planLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffe14a, depthTest: false }));
+planLine.renderOrder = 10;
+planLine.frustumCulled = false;
+scene.add(planLine);
+const planDots = [];
+function drawPlans() {
+  for (const [id, points] of plans) {
+    const u = units.find(v => v.id === id);
+    if (!u || !u.group.visible && u.owner !== me) { plans.delete(id); continue; }
+    while (points.length && Math.hypot(points[0].x - u.group.position.x, points[0].z - u.group.position.z) < 2.5) points.shift();
+    if (!points.length) plans.delete(id);
+  }
+  const leader = selectedUnits().find(v => plans.get(v.id)?.length > 1 || (v.route?.length || v.patrol));
+  const points = leader ? plans.get(leader.id) ?? [] : [];
+  planDots.forEach(d => { d.visible = false; });
+  if (!leader || points.length < 2) { planLine.visible = false; return; }
+  const path = [leader.group.position, ...points.map(q => new THREE.Vector3(q.x, heightAt(q.x, q.z) + 0.3, q.z))];
+  planLine.geometry.setFromPoints(path.map(q => new THREE.Vector3(q.x, q.y + 0.3, q.z)));
+  planLine.visible = true;
+  points.forEach((q, i) => {
+    if (!planDots[i]) { planDots[i] = box(0.5, 0.5, 0.5, 0xffe14a); planDots[i].material = planDots[i].material.clone(); scene.add(planDots[i]); }
+    planDots[i].visible = true;
+    planDots[i].position.set(q.x, heightAt(q.x, q.z) + 0.5, q.z);
+  });
+}
+
+// Attack-move by key: press, then left-click the ground
+let marchArmed = false;
+canvas.addEventListener('pointerdown', e => {
+  if (!marchArmed) return;
+  marchArmed = false;
+  if (e.button !== 0) return;
+  e.stopImmediatePropagation();
+  aim(e);
+  const hit = raycaster.intersectObjects([catcher, ...hillMeshes])[0];
+  const mine = selectedUnits().filter(v => v.owner === me);
+  if (hit && mine.length) issue({ type: 'order', march: true, queue: e.shiftKey, units: mine.map(u => u.id), x: hit.point.x, z: hit.point.z });
+}, true);
+
+const idleSoldier = v => v.owner === me && v.damage && v.type !== 'villager' && !v.water && !v.path.length && !v.target && !v.march && !v.board && !v.route?.length;
+const myArmy = () => units.filter(v => v.owner === me && v.damage && v.type !== 'villager' && !v.water);
+let idleSoldierIndex = 0;
+function macro(e) {
+  const ctrl = e.ctrlKey || e.metaKey;
+  const act = fn => { e.preventDefault(); fn(); return true; };
+  if (ctrl && e.shiftKey) {
+    if (e.code === 'KeyS') return act(() => {
+      const mine = selectedUnits().filter(v => v.owner === me);
+      if (mine.length) issue({ type: 'stop', units: mine.map(u => u.id) });
+    });
+    if (e.code === 'KeyZ') return act(() => {
+      if (!selectedUnits().some(v => v.owner === me)) return;
+      marchArmed = true;
+      showMessage('Attack-move: left-click the ground (Shift adds a stop)');
+    });
+    if (e.code === 'KeyP') return act(() => {
+      const mine = selectedUnits().filter(v => v.owner === me && v.type !== 'villager');
+      const points = plans.get(mine[0]?.id) ?? [];
+      if (!points.length) return showMessage('Shift+right-click some stops first, then patrol');
+      issue({ type: 'patrol', units: mine.map(u => u.id), points });
+      showMessage('Patrolling: out along the stops and back');
+    });
+    if (e.code === 'Backquote') return act(() => {
+      const idle = units.filter(v => v.owner === me && v.type === 'villager' && !v.path.length && !v.job && !v.gather && !v.target && !v.board && !v.farm);
+      if (!idle.length) return showMessage('No idle villagers');
+      selectOnly(idle);
+      centreOn(idle);
+    });
+    if (e.code === 'F3') return act(() => {
+      const army = myArmy();
+      if (!army.length) return showMessage('No military units');
+      selectOnly(army);
+    });
+  }
+  if (ctrl && e.code === 'F3') return act(() => {
+    const idle = units.filter(idleSoldier);
+    if (!idle.length) return showMessage('No idle military');
+    selectOnly(idle);
+  });
+  if (!ctrl && !e.shiftKey && !e.altKey) {
+    if (e.code === 'F4') return act(() => {
+      const idle = units.filter(idleSoldier);
+      if (!idle.length) return showMessage('No idle military');
+      const one = idle[idleSoldierIndex++ % idle.length];
+      selectOnly([one]);
+      centreOn([one]);
+    });
+    if (e.code === 'F3') return act(() => {
+      const hero = units.find(v => v.owner === me && v.type === 'discoverer');
+      if (!hero) return showMessage('No Discoverer');
+      selectOnly([hero]);
+      centreOn([hero]);
+    });
+    if (e.code === 'F1') return act(goHome);
+  }
+  return false;
+}
+
+// ---------- Trees outside the screen are not drawn ----------
+// Three would skip each off-screen tree anyway, but only after visiting it; with thousands of trees it is cheaper to leave
+// them out of the walk altogether. This only marks them (node.off); the fog pass, which sets every node's visibility each
+// frame, then hides the marked ones. The margin keeps the shadows of trees just off the screen.
+const cullFrustum = new THREE.Frustum(), cullMatrix = new THREE.Matrix4(), cullSphere = new THREE.Sphere();
+let cullFrame = 0;
+function cullTrees() {
+  if (!started || gallery || (cullFrame++ & 1)) return;           // twice a second is plenty at 60 frames; every other frame
+  camera.updateMatrixWorld();
+  cullFrustum.setFromProjectionMatrix(cullMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  cullSphere.radius = 11;
+  for (const node of nodes) {
+    if (node.kind !== 'wood') continue;
+    cullSphere.center.set(node.x, 0, node.z);
+    node.off = !cullFrustum.intersectsSphere(cullSphere);
+  }
+}
 // ---------- Game loop ----------
 // The view also moves while the mouse rests against an edge of the window
 const EDGE = 8;
@@ -13246,22 +13666,62 @@ function validateWorld() {
   return report;
 }
 
+// How even is the map for the towns, from 0 to 100? Looks at what each town has (piles, berries, bears, ruins), how far
+// the nearest rival and the nearest outlying gold are, and how much open ground lies round each town.
+const FAIR_MIN = 75;
+function fairnessScore() {
+  const spread = list => { const hi = Math.max(...list), lo = Math.min(...list); return hi ? (hi - lo) / hi : 0; };
+  const parts = {};
+  const share = ENGINE.share ?? [];
+  parts.resources = share.length ? ['gold', 'metal', 'berries', 'bears'].reduce((sum, k) => sum + 15 * spread(share.map(s => s[k])), 0) : 0;
+  parts.ruins = ENGINE.ruins?.length ? 10 * spread(ENGINE.ruins) : 0;
+  const rival = STARTS.map(a => Math.min(...STARTS.filter(b => b !== a).map(b => Math.hypot(a.x - b.x, a.z - b.z))));
+  parts.rivals = 40 * spread(rival);
+  const golds = nodes.filter(n => n.kind === 'gold');
+  const outer = STARTS.map(s => Math.min(Infinity, ...golds.map(g => Math.hypot(g.x - s.x, g.z - s.z)).filter(d => d > 20)));
+  parts.gold = outer.every(Number.isFinite) ? 30 * spread(outer) : 30;
+  const open = STARTS.map(s => {
+    let free = 0, total = 0;
+    for (let dx = -30; dx <= 30; dx += 5) for (let dz = -30; dz <= 30; dz += 5) {
+      if (Math.hypot(dx, dz) > 30) continue;
+      total++;
+      if (!rough(s.x + dx, s.z + dz, 1)) free++;
+    }
+    return free / total;
+  });
+  parts.ground = 40 * spread(open) + (Math.min(...open) < 0.5 ? 20 : 0);
+  const score = Math.max(0, Math.round(100 - Object.values(parts).reduce((a, b) => a + b, 0)));
+  return { score, parts: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, Math.round(v * 10) / 10])) };
+}
+
 async function startGame(setup) {
   if (started || starting) return;
   starting = true;
-  // a fresh layout for every game; an engine map that cannot be made fully reachable is made again from the next seed
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const seed = setup.seed === null || setup.seed === undefined ? null : setup.seed + attempt * 104729;
+  // a fresh layout for every game; an engine map that cannot be made fully reachable, or is too uneven for the towns,
+  // is made again from the next seed (the best of the tries is kept)
+  const base = setup.seed === null || setup.seed === undefined ? (setup.engine ? Math.floor(Math.random() * 1e9) + 1 : null) : setup.seed;
+  const tries = [];
+  const make = async attempt => {
+    const seed = base === null ? null : base + attempt * 104729;
     await buildWorldWithProgress(setup.size, setup.land, setup.layout, seed, Boolean(setup.engine));
     layFords(setup.fords);
-    if (!ENGINE.on) break;
+    if (!ENGINE.on) return true;
     document.getElementById('loading').hidden = false;
-    document.getElementById('loadingLabel').textContent = 'Checking that everything can be reached...';
+    document.getElementById('loadingLabel').textContent = 'Checking that everything can be reached and is fair...';
     await nextFrame();
     ENGINE.report = validateWorld();
+    ENGINE.fairness = fairnessScore();
     document.getElementById('loading').hidden = true;
-    if (!ENGINE.report.stuck) break;
+    tries.push({ attempt, stuck: ENGINE.report.stuck, score: ENGINE.fairness.score });
+    return !ENGINE.report.stuck && ENGINE.fairness.score >= FAIR_MIN;
+  };
+  let good = false;
+  for (let attempt = 0; attempt < 4 && !good; attempt++) good = await make(attempt);
+  if (!good && base !== null) {
+    const best = [...tries].sort((a, b) => (a.stuck - b.stuck) || (b.score - a.score))[0];
+    if (best !== tries.at(-1)) await make(best.attempt);       // none was good enough: build the best of them again
   }
+  ENGINE.tries = tries;
   const starts = chooseStarts(setup.seats);
   setup.seats.forEach((seat, i) => {
     const [colour, value] = COLOURS[i];
@@ -13655,7 +14115,7 @@ function think(brain) {
 // ---------- Online ----------
 // The host's browser runs the only real game. It sends everyone the state of the world,
 // and friends send back the same commands a local player gives.
-const NET_VERSION = 44;                          // both sides must run the same copy of the game
+const NET_VERSION = 46;                          // both sides must run the same copy of the game
 const GAME_ID = 'empire-of-age-';
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';      // nothing that looks like something else
 const SEND_EVERY = 1 / 15;
@@ -13922,7 +14382,7 @@ function fromHost(data, fail) {
 // ---------- The world, as messages ----------
 const round = n => Math.round(n * 100) / 100;
 const ref = item => item?.id ?? 0;
-const nodeEntry = n => [n.id, n.kind, n.fish ? 1 : 0, n.x, n.z, n.left, n.max, n.meat ? 1 : 0];
+const nodeEntry = n => [n.id, n.kind, n.fish ? 1 : 0, n.x, n.z, n.left, n.max, n.meat ? 1 : 0, n.crate ? 1 : 0];
 
 // Each list in the world is made of rows that start with the thing's number. For every friend the host
 // remembers what it last sent them: new rows go whole, changed ones as [number, place, value, ...].
@@ -14084,11 +14544,12 @@ function applyState(state) {
     scene.remove(node.group);
     (treeGrid = null, navGrids = {}, nodes).splice(nodes.indexOf(node), 1);
   }
-  for (const [id, kind, fish, x, z, left, max, meat] of state.nodes.changed) {
+  for (const [id, kind, fish, x, z, left, max, meat, crate] of state.nodes.changed) {
     let node = nodeById.get(id);
     if (!node) {
       if (fish) createFish(x, z);
       else if (meat) createCarcass(x, z);
+      else if (crate) createCrate(kind, x, z, max);
       else createNode(kind, x, z);
       node = nodes.at(-1);
       node.id = id;
@@ -14256,60 +14717,67 @@ showStock();
 updateStatus();
 // Everything that changes the game. Only the host runs this.
 function simulate(dt) {
-  wander(dt);
-  updateDeer(dt);
-  updateGuards(dt);
-  updateGuns(dt);
-  updateSnipes(dt);
-  updateCombat(dt);
-  updateAggro(dt);
-  updateHeroes(dt);
-  updateSites(dt);
-  updateCarts(dt);
+  updateRoutes(); lap('Routes');
+  wander(dt); lap('Wander');
+  updateDeer(dt); lap('Deer');
+  updateGuards(dt); lap('Guards');
+  updateGuns(dt); lap('Guns');
+  updateSnipes(dt); lap('Snipes');
+  updateCombat(dt); lap('Combat');
+  updateAggro(dt); lap('Aggro');
+  updateHeroes(dt); lap('Heroes');
+  updateSites(dt); lap('Sites');
+  updateCarts(dt); lap('Carts');
   if (!guest) updateAI(dt);
-  updateCharting(dt);
-  updateBoarding();
-  updateGathering(dt);
-  updateFarms(dt);
-  updateFormations(dt);
-  updateVillagers(dt);
-  updateStranded();
-  updateBuildings(dt);
-  updateAge(dt);
+  lap('AI');
+  updateCharting(dt); lap('Charting');
+  updateBoarding(); lap('Boarding');
+  updateGathering(dt); lap('Gathering');
+  updateFarms(dt); lap('Farms');
+  updateFormations(dt); lap('Formations');
+  updateVillagers(dt); lap('Villagers');
+  updateStranded(); lap('Stranded');
+  updateBuildings(dt); lap('Buildings');
+  updateAge(dt); lap('Age');
 }
 
 let lastFrame = performance.now();
 function frame(dt) {
-  lastFrame = performance.now();
-  updateCamera(dt);
-  updatePointer(dt);
+  lastFrame = lapAt = performance.now();
+  updateCamera(dt); lap('camera');
+  cullTrees(); lap('cull');
+  updatePointer(dt); lap('pointer');
+  drawPlans(); lap('plans');
   if (gallery) updateGallery(dt);
-  else if (guest) mirror(dt);
+  else if (guest) mirror(dt), lap('mirror');
   else simulate(dt);
-  updateGates(dt);
-  updateArrows(dt);
-  updateBlasts(dt);
-  updateDust(dt);
-  updateFish();
-  updateTools(dt);
-  updateAnimations(dt);
-  updateFishing(dt);
-  updateStats();
-  updateFlag();
-  updateGhost();
-  updateHealthBars();
-  updateFog(dt);
-  flow(dt);
-  clearScenery();
+  updateGates(dt); lap('gates');
+  updateArrows(dt); lap('arrows');
+  updateBlasts(dt); lap('blasts');
+  updateDust(dt); lap('dust');
+  updateFish(); lap('fish');
+  updateTools(dt); lap('tools');
+  updateAnimations(dt); lap('animations');
+  updateFishing(dt); lap('fishing');
+  updateStats(); lap('stats');
+  updateFlag(); lap('flag');
+  updateGhost(); lap('ghost');
+  updateHealthBars(); lap('healthbars');
+  updateFog(dt); lap('fog');
+  flow(dt); lap('flow');
+  clearScenery(); lap('scenery');
   if (started && !gallery) drawMinimap(dt);
+  lap('minimap');
   showSites(dt);
   showCarts(dt);
+  lap('sites');
   if (started && !gallery) showFrontier(), showMeter();
   if (markerTime > 0 && (markerTime -= dt) <= 0) marker.visible = false;
   // by the clock on the wall, so catching up in a hidden tab does not send a burst
   if (!guest && started && performance.now() - sentAt >= SEND_EVERY * 1000 - 4) {
     sentAt = performance.now();
     sendState();
+    lap('send');
   }
 }
 
@@ -14522,7 +14990,7 @@ function applyGraphics() {
   scene.traverse(part => { for (const material of [part.material].flat()) if (material) material.needsUpdate = true; });
   natureNow = lowGraphics ? 'old' : savedNature();
   rockCubes.value = natureNow === 'voxel' ? 1 : 0;
-  for (const node of nodes) if (!node.fish && !node.meat) dressNode(node.group.children[0], node.kind, node.x, node.z);
+  for (const node of nodes) if (!node.fish && !node.meat && !node.crate) dressNode(node.group.children[0], node.kind, node.x, node.z);
   cleared = '';
   scatterScenery();
   for (const [i, area] of grown) {                        // and the squares opened since the start
@@ -14955,8 +15423,10 @@ renderer.setAnimationLoop(() => {
   } else frame(step);
   updateLab(step);
   updateLight();
+  lap('light');
   drawThroughGlasses();
   outlineHidden();
+  lap('draw');
 });
 
 // Browsers stop drawing a tab you have switched away from. The host keeps the game going anyway.

@@ -88,6 +88,7 @@ function createBear(x, z) {
   group.add(bear.healthBar);
   group.position.set(x, 0, z);
   scene.add(group);
+  makeLod(bear, true);
   bear.id = nextId++;
   bears.push(bear);
 }
@@ -187,6 +188,7 @@ function createDeer(x, z, stag = Math.random() < 0.4, force = false) {
   root.add(deer.healthBar);
   root.position.set(x, 0, z);
   scene.add(root);
+  makeLod(deer, true);
   deer.id = nextId++;
   bears.push(deer);
   return deer;
@@ -483,6 +485,7 @@ function createGuard(x, z, kind, site) {
   group.add(guard.healthBar);
   group.position.set(x, 0, z);
   scene.add(group);
+  makeLod(guard, true);
   guard.id = nextId++;
   bears.push(guard);
   return guard;

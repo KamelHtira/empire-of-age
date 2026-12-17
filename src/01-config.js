@@ -18,8 +18,6 @@ const FORDS = [];               // no natural crossings: build a bridge
 const FORD_HALF = 4.5;
 const SAME_TYPE_RADIUS = 30;    // reach of a double click
 const DOUBLE_PRESS = 350;       // milliseconds
-// Population: every unit takes room, a town center gives 10 and a house 5, and no one may pass 150
-const POP_MAX = 150, POP_PER_CENTRE = 10, POP_PER_HOUSE = 5, POP_PER_AGE = 10;
 const popCost = type => POP_COST[type] ?? 1;
 const upgradeNote = key => { const u = UPGRADES[key];
   return u.stat === 'damage' ? ` (+${Math.round((UPGRADE - 1) * 100)}% damage)` : u.stat === 'hp' ? ` (+${Math.round((UPGRADE - 1) * 100)}% health)`
@@ -33,6 +31,10 @@ const makePlayer = (name, color, team) => ({ name, color, team, stock: { ...STAR
   age: 1, advancing: null, ringing: false, out: false });
 const players = [];             // filled in when the game starts
 let me = makePlayer('Blue', BLUE, 1);   // the player at this screen
+// Where the time goes: lap('name') adds the time since the last lap to that name (the meter shows milliseconds per frame)
+const timings = {};
+let lapAt = performance.now();
+const lap = name => { const now = performance.now(); timings[name] = (timings[name] ?? 0) + now - lapAt; lapAt = now; };
 let started = false;
 let guest = false;              // true when another browser is running the game
 let nextId = 1;                 // every unit, building, resource and bear has its own number

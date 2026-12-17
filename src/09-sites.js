@@ -287,7 +287,25 @@ function placeSites() {
   }
   if (ENGINE.on) {                       // not mirrored: scattered ruins, spaced apart, each with its own prize
     const count = Math.round(HEART / 80);
-    for (let i = 0; i < count; i++) {
+    // every town gets the same number of ruins at the same distance, with the same prizes; the ones left over lie anywhere
+    const each = Math.floor(count / STARTS.length);
+    ENGINE.ruins = STARTS.map(() => 0);
+    for (let i = 0; i < each; i++) {
+      STARTS.forEach((start, k) => {
+        let spot = null;
+        for (const [wider, tighter] of [[1, 1], [1.25, 0.85], [1.6, 0.7], [2, 0.55]]) {
+          for (let t = 0; t < 40 && !spot; t++) {
+            const pick = enginePick(start, [44, 70 * wider], 30 * tighter, 10);
+            if (pick && level(pick[0], pick[1], 2)) spot = pick;
+          }
+          if (spot) break;
+        }
+        if (!spot) return;
+        createSite('ruin', spot[0], spot[1]).reward = (i * 2) % REWARDS.length;
+        ENGINE.ruins[k]++;
+      });
+    }
+    for (let i = each * STARTS.length; i < count; i++) {
       let spot = null;
       for (let t = 0; t < 80 && !spot; t++) {
         const pick = enginePick(null, [0, 0], 30, 40);

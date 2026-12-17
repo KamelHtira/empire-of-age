@@ -27,14 +27,14 @@ function mergeGeometries(list) {
   return merged;
 }
 
-function makeLod(unit) {
+function makeLod(unit, animal = false) {
   if (unit.lod) {
     unit.group.remove(unit.lod);
     freeShape(unit.lod.geometry);
     for (const part of unit.lodParts ?? []) part.visible = true;
   }
   Object.assign(unit, { lod: null, lodParts: [], lodOn: false });
-  if (!(unit.rig || unit.mount) || !unit.damage || INSTANCED.includes(unit.type)) return;     // drawn together instead
+  if (!animal && (!(unit.rig || unit.mount) || !unit.damage || INSTANCED.includes(unit.type))) return;     // drawn together instead
   const { group } = unit;
   group.updateMatrixWorld(true);
   const inverse = new THREE.Matrix4().copy(group.matrixWorld).invert(), geometries = [], parts = [];
@@ -53,7 +53,7 @@ function makeLod(unit) {
   if (geometries.length < 3) return;
   unit.lod = new THREE.Mesh(shareShape(mergeGeometries(geometries)), material);
   unit.lod.visible = false;
-  unit.lod.userData.unit = unit;
+  if (animal) unit.lod.userData.bear = unit; else unit.lod.userData.unit = unit;
   unit.lodParts = parts;
   group.add(unit.lod);
   for (const g of geometries) g.dispose();
@@ -134,6 +134,10 @@ function updateCrowd(dt) {
   crowded = near > (crowded ? 48 : 60);
   for (const u of units) {
     if (u.lod) showLod(u, !(lab && !lab.saveSpeed) && (crowded || Math.hypot(u.group.position.x - cameraFocus.x, u.group.position.z - cameraFocus.z) > 55));
+  }
+  // bears, deer and guardians: nearer than 40 they keep their swinging legs, further they are one frozen piece
+  for (const a of bears) {
+    if (a.lod) showLod(a, Math.hypot(a.group.position.x - cameraFocus.x, a.group.position.z - cameraFocus.z) > 40);
   }
 }
 
@@ -271,28 +275,27 @@ function spawn(type, x, z, player) {
 }
 // Paid in XP, they arrive at the town center's door
 function sendShipment(player, building, name) {
-  const { unit, count } = SHIPMENTS[name];
-  if (popUsed(player) + popCost(unit) * count > popCap(player)) return tell(player, 'Not enough room for them: build a house');
+  const { kind, amount } = SHIPMENTS[name];
   if (!pay(COSTS[name], player)) return;
-  for (let i = 0; i < count; i++) spawn(unit, building.x + (i - (count - 1) / 2) * 1.7, building.z + building.half + 3, player);
-  tell(player, `Your shipment has arrived: ${count} ${TITLES[unit].toLowerCase()}s`);
+  // crates stand in a row in front of the door, five to a row
+  const front = building.z + building.half + 3;
+  const waiting = nodes.filter(n => n.crate && Math.hypot(n.x - building.x, n.z - front) < 8).length;
+  createCrate(kind, building.x + ((waiting % 5) - 2) * 2.4, front + Math.floor(waiting / 5) * 2.4, amount);
+  tell(player, `A crate of ${kind === 'metal' ? 'iron' : kind} has arrived at your town center`);
   if (player === me) showStock();
-  updateStatus();
 }
 const needsAge = key => `Needs the ${AGES[AGE_OF[key] - 1].name} age`;
 COSTS.advance = AGES[1].cost;
 // Buildings that villagers work at: where they stand, what is solid in the middle, what they make
 const WORKPLACES = {
   cottonFarm: { spots: COTTON_SPOTS, core: FARMHOUSE_HALF, kind: 'gold', sparkle: 0xf2c230,
-    rate: owner => COTTON_RATE * (owner.upgrades.has('cottonGin') ? 1.25 : 1), going: 'Walking to the cotton', doing: 'Picking cotton' },
+    rate: owner => COTTON_RATE * (owner.upgrades.has('cottonGin') ? COTTON_GIN : 1), going: 'Walking to the cotton', doing: 'Picking cotton' },
   mill: { spots: MILL_SPOTS, core: 2, kind: 'food', sparkle: 0xe8d27a,
     rate: owner => MILL_RATE * (owner.upgrades.has('millPlough') ? 1.15 : 1) * (owner.upgrades.has('millSails') ? 1.15 : 1),
     going: 'Walking to the mill', doing: 'Harvesting wheat' },
 };
 const attackKind = type => ATTACK_KIND[type] ?? 'melee';
 const armorOf = (type, kind) => kind === 'siege' ? 0 : Math.round((ARMOR[type]?.[kind] ?? 0) * ARMOR_SCALE * 10) / 10;
-const HUNT_DAMAGE = 36, HUNT_RANGE = 8, DEER_FOOD = 100;       // a deer has 70 health, so a villager needs two arrows
-const DEER_HERD = 14, DEER_RUN = 14, DEER_SPOOK = 5, DEER_WALK = 1.1;
 const matchup = (attacker, victim) => {
   const m = MATCHUPS[attacker];
   if (!m) return 1;
@@ -303,6 +306,6 @@ const strongAgainst = type => MATCHUPS[type] ? [
   ...MATCHUPS[type].rules.map(([group, factor]) => `x${factor} ${GROUP_NAMES[group]}`),
   ...(MATCHUPS[type].other !== 1 ? [`x${MATCHUPS[type].other} everything else`] : [])].join(', ') : '';
 const GIANT_WINDUP = 1.25, GIANT_SLAM = 3, GIANT_SHOW = 2.4;      // his slow swing, how wide it lands, how long it plays
-const trainTime = type => TRAIN_TIMES[type] ?? 12;      // seconds to make one
-const queueMax = building => building.type === 'townCenter' ? 10 : MAX_QUEUE;
+const trainTime = type => TRAIN_TIMES[type] ?? DEFAULT_TRAIN_TIME;      // seconds to make one
+const queueMax = building => building.type === 'townCenter' ? TOWN_QUEUE : MAX_QUEUE;
 

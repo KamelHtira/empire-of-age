@@ -10,7 +10,7 @@ const BUILDING_NOTES = { fortress: 'Shoots bears; people can shelter inside', lu
   huntingLodge: 'Hunters drop meat here: +25% food', library: 'Research that helps everyone',
   healer: 'Heals units nearby', lighthouse: 'Sees far; twice the area from a hill' };
 const TITLES = { giant: 'War giant', discoverer: 'Discoverer', culverin: 'Long cannon', ram: 'Battering ram', villager: 'Villager', soldier: 'Soldier', archer: 'Archer', boat: 'Fishing boat', warboat: 'War boat',
-  horseman: 'Horseman', horseArcher: 'Horse archer', cannon: 'Cannon', knight: 'Knight', musketeer: 'Musketeer' };
+  horseman: 'Horseman', horseArcher: 'Horse archer', cannon: 'Cannon', knight: 'Knight', musketeer: 'Musketeer', scout: 'Scout', bear: 'Bear' };
 
 function activity(v) {
   if (v.shift > 0) return v.hitched ? 'Hitching the horses' : 'Setting up to fire';
@@ -20,6 +20,7 @@ function activity(v) {
   if (v.gather) {
     if (v.gather.fish) return 'Fishing';
     if (v.gather.meat) return 'Butchering a deer';
+    if (v.gather.crate) return 'Unpacking a crate';
     return { wood: 'Chopping wood', gold: 'Mining gold', metal: 'Mining metal', food: 'Picking berries' }[v.gather.kind];
   }
   if (v.job) return 'Building';
@@ -79,14 +80,21 @@ function setStatsHtml(html) {
   statsPanel.innerHTML = html;
 }
 
+let inspected = null;       // an enemy or friend's unit you clicked: shown in the card, never ordered
 function updateStats() {
-  const selected = selectedUnits();
+  let selected = selectedUnits();
+  if (inspected && !units.includes(inspected) && !bears.includes(inspected)) inspected = null;
+  if (!selected.length && !activeBuilding && inspected) selected = [inspected];
   statsPanel.hidden = selected.length === 0 && !activeBuilding;
   if (statsPanel.hidden) return;
   if (!selected.length) {
     const b = activeBuilding;
     const builders = units.filter(v => v.job === b).length;
     const lines = [BUILDING_NAMES[b.type]];
+    if (groupBuildings.length > 1 && groupBuildings.includes(b)) {
+      lines[0] = `${groupBuildings.length} ${BUILDING_NAMES[b.type].toLowerCase()}s selected`;
+      lines.push(`Queued in all: ${groupBuildings.reduce((sum, g) => sum + g.queue.length, 0)}`, 'A unit goes to the shortest queue');
+    }
     if (b.owner !== me) lines.push(`${b.owner.name} player (${b.owner.team === me.team ? 'ally' : 'enemy'})`);
     if (b.type === 'townCenter') lines.push(`${AGES[b.owner.age - 1].name} age (${b.owner.age} of ${AGES.length})`);
     if (b.type === 'townCenter' && b.owner === me && me.heroBack) lines.push(`Discoverer returns in ${Math.ceil(me.heroBack)}s`);
@@ -129,7 +137,7 @@ function updateStats() {
       ...(v.type === 'villager' || v.type === 'boat' ? [`Carrying: ${v.cargo.amount ? `${v.cargo.amount} ${v.cargo.kind}` : 'nothing'}`] : []),
       ...(v.type === 'warboat' ? [`Aboard: ${v.passengers.length} / ${CAPACITY.warboat}`] : []),
     ];
-    const html = `<div class="uname">${TITLES[v.type]}</div>` +
+    const html = `<div class="uname">${v.deer ? 'Deer' : v.guard ? 'Guardian' : TITLES[v.type]}</div>` + (v.owner !== me ? `<div class="head">${v.owner ? relation(v.owner) : 'Wild'}</div>` : '') +
       `<div class="hp"><div style="width:${Math.max(0, Math.min(100, v.hp / v.maxHp * 100))}%"></div><span>${Math.ceil(v.hp)} / ${v.maxHp}</span></div>` +
       `<div class="grid"><span>${v.siege ? 'Vs buildings' : 'Attack'}<b>${v.siege ?? Math.round(v.damage * shooterBonus(v) * 10) / 10}</b></span><span>Range<b>${rangeOf(v) ?? `melee ${v.reach ?? 0.5}`}</b></span>` +
       `<span>Armor<b>${armorOf(v.type, 'melee')} / ${armorOf(v.type, 'pierce')}</b></span><span>Speed<b>${isGun(v) ? fmt(v.speed * (v.hitched ? GUN_HITCHED : GUN_PUSH)) : v.speed}</b></span></div>` +
@@ -140,14 +148,17 @@ function updateStats() {
     return;
   }
   // A group: how many of each kind, and their health together
-  const lines = [`${selected.length} units`];
-  for (const type in TITLES) {
-    const count = selected.filter(v => v.type === type).length;
-    if (count) lines.push(`${TITLES[type]}: ${count}`);
-  }
-  lines.push(`Health: ${health(selected)}`);
-  setStatsText(lines.join('\n'));
+  // (click a kind to keep only those)
+  const rows = Object.keys(TITLES).map(type => [type, selected.filter(v => v.type === type)]).filter(([, list]) => list.length);
+  setStatsHtml(`<div class="uname">${selected.length} units</div>` +
+    `<div class="hp"><div style="width:${Math.max(0, Math.min(100, selected.reduce((s, v) => s + v.hp, 0) / selected.reduce((s, v) => s + v.maxHp, 0) * 100))}%"></div><span>${health(selected)}</span></div>` +
+    `<div class="chips">${rows.map(([type, list]) => `<span class="chip pick" data-type="${type}">${TITLES[type]} \u00d7${list.length}</span>`).join('')}</div>` +
+    `<div class="head">Click a kind to pick only those</div>`);
 }
+statsPanel.addEventListener('click', e => {
+  const type = e.target.closest?.('[data-type]')?.dataset.type;
+  if (type) selectOnly(selectedUnits().filter(v => v.type === type));
+});
 
 // ---------- Build menu ----------
 const menu = document.getElementById('menu');
@@ -424,7 +435,8 @@ function updateTrainButton() {
   const { queue, trained } = activeBuilding;
   for (const button of trainButtons) {
     const type = button.dataset.train;
-    const count = queue.filter(t => t === type).length;
+    const crew = groupBuildings.includes(activeBuilding) ? groupBuildings : [activeBuilding];
+    const count = crew.reduce((sum, b) => sum + b.queue.filter(t => t === type).length, 0);
     let label = UNIT_NAMES[type];
     if (count) label += ` x${count}`;
     if (queue[0] === type) label += ` ${Math.floor(trained / trainTime(type) * 100)}%`;
@@ -509,18 +521,17 @@ function train(type) {
   if (!TRAINS[building?.type]?.includes(type) || building.owner !== me) return;
   const crew = groupBuildings.filter(b => buildings.includes(b) && b.progress >= 1 && TRAINS[b.type]?.includes(type));
   if (crew.length < 2 || !crew.includes(building)) return issue({ type: 'train', building: building.id, unit: type });
-  // Every selected building gets one, the emptiest queues first, for as long as the money and room last
-  const budget = { ...me.stock };
-  let room = popCap() - popUsed();
-  const queued = new Map(crew.map(b => [b, b.queue.length]));
-  for (const b of [...crew].sort((a, c) => queued.get(a) - queued.get(c))) {
-    if (queued.get(b) >= queueMax(b)) continue;
-    if (room < popCost(type) || !Object.entries(COSTS[type]).every(([k, v]) => budget[k] >= v)) break;
-    for (const [k, v] of Object.entries(COSTS[type])) budget[k] -= v;
-    room -= popCost(type);
-    issue({ type: 'train', building: b.id, unit: type });
-  }
+  // One press makes ONE unit, in whichever selected building has the shortest queue (Shift: five presses, spread the same way)
+  const now = performance.now();
+  if (now - recentTrain.at > 600) recentTrain.sent.clear();
+  recentTrain.at = now;
+  const length = b => Math.max(b.queue.length, recentTrain.sent.get(b) ?? 0);
+  const open = crew.filter(b => length(b) < queueMax(b)).sort((a, c) => length(a) - length(c));
+  if (!open.length) return showMessage('Every queue is full');
+  recentTrain.sent.set(open[0], length(open[0]) + 1);       // a friend's game has not answered yet: count it ourselves
+  issue({ type: 'train', building: open[0].id, unit: type });
 }
+const recentTrain = { at: 0, sent: new Map() };
 
 // Adds a box to a unit that already exists
 function attach(unit, w, h, d, color, x, y, z, parent = unit.group) {
@@ -785,7 +796,7 @@ function updateSupport(building, dt) {
 
 function updateTraining(building, dt) {
   if (!building.queue?.length) return;
-  building.trained += dt * (building.owner.upgrades.has('libDrill') ? 1.2 : 1);
+  building.trained += dt * (building.owner.upgrades.has('libDrill') ? LIBRARY.training : 1);
   if (building.trained >= trainTime(building.queue[0])) {
     building.trained = 0;
     const type = building.queue.shift();
@@ -850,7 +861,7 @@ function startAdvance(player) {
 function updateAge(dt) {
   for (const player of players) {
     if (player.advancing === null) continue;
-    player.advancing += dt * (player.upgrades.has('libScholars') ? 1.25 : 1);
+    player.advancing += dt * (player.upgrades.has('libScholars') ? LIBRARY.ages : 1);
     if (player.advancing < AGES[player.age].time) {
       if (player === me) updateAdvanceButton();
       continue;
@@ -924,6 +935,7 @@ function addMenuPictures() {
     if (VOXEL_FOLK.includes(type) || VOXEL_RIDERS.includes(type) || VOXEL_SIEGE.includes(type) || VOXEL_BOATS.includes(type)) {
       voxelUnit(model);
       bake(model);
+      plainUnit(model);                 // a picture needs its own meshes, not a share of the crowd's
     }
     if (upgrade) LOOKS[upgrade](model);
     if (upgrade === 'tools') model.tools.wood.visible = true;
@@ -1005,7 +1017,7 @@ function addMenuPictures() {
       : button.dataset.gun ? unit('cannon')
       : button.dataset.feed ? unit('giant')
       : button.dataset.snipe ? unit('discoverer')
-      : SHIPMENTS[action] ? unit(SHIPMENTS[action].unit)
+      : SHIPMENTS[action] ? snap(crateGroup(SHIPMENTS[action].kind))
       : UPGRADES[action]?.unit ? unit(UPGRADES[action].unit, action)
       : actions[action]();
     const label = document.createElement('span');

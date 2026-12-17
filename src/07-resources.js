@@ -290,6 +290,38 @@ function createNode(kind, x, z) {
   nodes.push({ kind, group, x, z, radius: kind === 'gold' || kind === 'metal' ? 1.8 : 0.7, left: max, max, id: nextId++ });
 }
 
+// A shipping crate: planks and corner posts, the goods showing through the open top
+function crateGroup(kind) {
+  const goods = { food: [[0xd63b5b, 0.5], [0xf2c230, 0.5], [0x8fbf4a, 0.4]], wood: [[0x8a5a2b, 0.6], [0xa87d4a, 0.6], [0x6e4a28, 0.5]],
+    gold: [[0xf2c230, 0.6], [0xffd84a, 0.6], [0xe0a82a, 0.5]], metal: [[0xb9cbdc, 0.6], [0x9fb2c4, 0.6], [0x7d8e9e, 0.5]] }[kind];
+  const parts = [[1.5, 0.12, 1.5, 0x7a5430, 0, 0.06, 0],                                       // floor
+    [1.5, 0.9, 0.1, 0xb88a4a, 0, 0.55, 0.7], [1.5, 0.9, 0.1, 0xb88a4a, 0, 0.55, -0.7],        // walls
+    [0.1, 0.9, 1.5, 0xa87d3f, 0.7, 0.55, 0], [0.1, 0.9, 1.5, 0xa87d3f, -0.7, 0.55, 0],
+    [1.52, 0.1, 0.16, 0x6e4a28, 0, 0.3, 0.72], [1.52, 0.1, 0.16, 0x6e4a28, 0, 0.8, 0.72],       // plank bands
+    [1.52, 0.1, 0.16, 0x6e4a28, 0, 0.3, -0.72], [1.52, 0.1, 0.16, 0x6e4a28, 0, 0.8, -0.72],
+    ...[-0.72, 0.72].flatMap(x => [-0.72, 0.72].map(z => [0.16, 1.04, 0.16, 0x5c3d22, x, 0.57, z])),   // corner posts
+    [1.0, 0.03, 0.14, 0xe9dfc0, 0, 0.58, 0.77]];                                                // a paper label
+  goods.forEach(([color, size], i) => {
+    for (const [dx, dz] of [[-0.3, -0.25], [0.3, -0.2], [0, 0.3], [-0.35, 0.3], [0.35, 0.3]].slice(0, 3 + (i % 2) * 2)) {
+      parts.push([size, size * 0.8, size, color, dx + (i - 1) * 0.1, 1.0 + i * 0.1, dz]);
+    }
+  });
+  return fromBoxes(parts).group;
+}
+
+// A crate on the ground, to be unpacked by villagers like any other source of goods
+function createCrate(kind, x, z, amount) {
+  const group = crateGroup(kind);
+  group.rotation.y = (hash(Math.round(x * 3), Math.round(z * 3), 81) - 0.5) * 0.5;
+  group.position.set(x, heightAt(x, z), z);
+  scene.add(group);
+  treeGrid = null;
+  navGrids = {};
+  const node = { kind, crate: true, group, x, z, radius: 1.2, left: amount, max: amount, id: nextId++ };
+  nodes.push(node);
+  return node;
+}
+
 // Fish of little cubes, nose along +x: grey river fish and salmon, the tail apart so that it can wag
 const FISH_KINDS = [{ back: 0xb9561f, side: 0xf2a15a, belly: 0xffd9b0 }, { back: 0x2f5668, side: 0x8fb4c6, belly: 0xe2eff5 }];
 const fishShapes = [];
@@ -517,25 +549,67 @@ function enginePick(near, ring, gap, tries = 400) {
   return null;
 }
 
-// Ore, berries and bears further out, a share for every town so no one is short: metal in every pile,
-// and gold in about half, but at least one gold pile for each town.
+// Ore, berries and bears further out, the SAME share for every town: the same number of piles, the same ones with gold,
+// all within the same distance. A town whose first tries fail looks further out (and closer packed) rather than go short.
 function enginePiles() {
-  const rich = HEART >= 480 ? 3 : HEART >= 320 ? 2 : 0, close = HEART >= 480 ? [38, 90] : [34, 70];
+  const rich = HEART >= 480 ? 3 : HEART >= 320 ? 2 : 0;
+  // the piles sit in set bands: one close to home, one further, one far, and the same bands for every town
+  const bands = HEART >= 480 ? [[32, 46], [46, 64], [64, 90]] : [[32, 46], [46, 68]];
+  const berryPatches = HEART >= 320 ? 1 + (HEART >= 480) : 0, bearSpots = HEART >= 320 ? 2 : 0;
+  // each try widens the ring a little and allows the pieces to sit closer
+  const find = (start, ring, gap) => {
+    for (const [wider, tighter] of [[1, 1], [1.2, 0.85], [1.45, 0.7], [1.8, 0.55]]) {
+      const spot = enginePick(start, [ring[0], ring[1] * wider], gap * tighter);
+      if (spot) return spot;
+    }
+    return null;
+  };
+  ENGINE.share = [];
   for (const start of STARTS) {
+    const share = { gold: 0, metal: 0, berries: 0, bears: 0 };
     for (let i = 0; i < rich; i++) {
-      const spot = enginePick(start, close, 22);
+      const spot = find(start, bands[i], 22);
       if (!spot) continue;
-      if (i === 0 || Math.random() < 0.4) createNode('gold', spot[0] - ORE_APART, spot[1]);
+      if (i % 2 === 0) { createNode('gold', spot[0] - ORE_APART, spot[1]); share.gold++; }       // gold in every other pile, the first one for sure
       createNode('metal', spot[0] + ORE_APART, spot[1]);
+      share.metal++;
     }
-    for (let i = 0; i < (HEART >= 320 ? 1 + (HEART >= 480) : 0); i++) {
-      const spot = enginePick(start, [30, 70], 16);
-      if (spot) for (const [dx, dz] of BERRY_PATCH) createNode('food', spot[0] + dx, spot[1] + dz);
+    for (let i = 0; i < berryPatches; i++) {
+      const spot = find(start, [30, 70], 16);
+      if (!spot) continue;
+      for (const [dx, dz] of BERRY_PATCH) createNode('food', spot[0] + dx, spot[1] + dz);
+      share.berries++;
     }
-    for (let i = 0; i < (HEART >= 320 ? 2 : 0); i++) {
-      const spot = enginePick(start, [34, 80], 20);
-      if (spot) wildBears.push(spot);
+    for (let i = 0; i < bearSpots; i++) {
+      const spot = find(start, [34, 80], 20);
+      if (!spot) continue;
+      wildBears.push(spot);
+      share.bears++;
     }
+    ENGINE.share.push(share);
+  }
+  engineContested();
+}
+
+// Rich piles out between the towns for anyone brave enough to take them: one in the middle of everything, and on the big map
+// one halfway between each pair of neighbours. Each is a cluster of two gold and two iron.
+function engineContested() {
+  ENGINE.contested = 0;
+  if (HEART < 320 || STARTS.length < 2) return;
+  const middles = [{ x: STARTS.reduce((s, t) => s + t.x, 0) / STARTS.length, z: STARTS.reduce((s, t) => s + t.z, 0) / STARTS.length }];
+  if (HEART >= 480) {
+    const seen = new Set();
+    for (const a of STARTS) {
+      const b = STARTS.filter(t => t !== a).sort((u, v) => Math.hypot(u.x - a.x, u.z - a.z) - Math.hypot(v.x - a.x, v.z - a.z))[0];
+      const key = [STARTS.indexOf(a), STARTS.indexOf(b)].sort().join();
+      if (!seen.has(key)) { seen.add(key); middles.push({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 }); }
+    }
+  }
+  for (const m of middles) {
+    const spot = [[0, 14], [14, 30], [30, 50]].map(ring => enginePick(m, ring, 18)).find(Boolean);
+    if (!spot) continue;
+    for (const [dx, dz, kind] of [[-ORE_APART, -1.6, 'gold'], [-ORE_APART, 1.6, 'gold'], [ORE_APART, -1.6, 'metal'], [ORE_APART, 1.6, 'metal']]) createNode(kind, spot[0] + dx, spot[1] + dz);
+    ENGINE.contested++;
   }
 }
 
@@ -616,7 +690,6 @@ const ROCK = 1, LAKE = 2, BLOCK = 2;
 // Hills are rounded: a flat top with grassy slopes all round, so they can be climbed from any side.
 // Each is { x, z, sx, sz, flat, slope, p, q }: sx and sz mirror its outline, p and q shape it.
 const HILL_HEIGHT = 3.2;
-const HIGH_BONUS = 1.25, HIGH_SIGHT = 4;
 const solid = kind => kind > 0;
 let hills = [];
 function heightAt(x, z) {

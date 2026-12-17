@@ -755,22 +755,62 @@ function validateWorld() {
   return report;
 }
 
+// How even is the map for the towns, from 0 to 100? Looks at what each town has (piles, berries, bears, ruins), how far
+// the nearest rival and the nearest outlying gold are, and how much open ground lies round each town.
+const FAIR_MIN = 75;
+function fairnessScore() {
+  const spread = list => { const hi = Math.max(...list), lo = Math.min(...list); return hi ? (hi - lo) / hi : 0; };
+  const parts = {};
+  const share = ENGINE.share ?? [];
+  parts.resources = share.length ? ['gold', 'metal', 'berries', 'bears'].reduce((sum, k) => sum + 15 * spread(share.map(s => s[k])), 0) : 0;
+  parts.ruins = ENGINE.ruins?.length ? 10 * spread(ENGINE.ruins) : 0;
+  const rival = STARTS.map(a => Math.min(...STARTS.filter(b => b !== a).map(b => Math.hypot(a.x - b.x, a.z - b.z))));
+  parts.rivals = 40 * spread(rival);
+  const golds = nodes.filter(n => n.kind === 'gold');
+  const outer = STARTS.map(s => Math.min(Infinity, ...golds.map(g => Math.hypot(g.x - s.x, g.z - s.z)).filter(d => d > 20)));
+  parts.gold = outer.every(Number.isFinite) ? 30 * spread(outer) : 30;
+  const open = STARTS.map(s => {
+    let free = 0, total = 0;
+    for (let dx = -30; dx <= 30; dx += 5) for (let dz = -30; dz <= 30; dz += 5) {
+      if (Math.hypot(dx, dz) > 30) continue;
+      total++;
+      if (!rough(s.x + dx, s.z + dz, 1)) free++;
+    }
+    return free / total;
+  });
+  parts.ground = 40 * spread(open) + (Math.min(...open) < 0.5 ? 20 : 0);
+  const score = Math.max(0, Math.round(100 - Object.values(parts).reduce((a, b) => a + b, 0)));
+  return { score, parts: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, Math.round(v * 10) / 10])) };
+}
+
 async function startGame(setup) {
   if (started || starting) return;
   starting = true;
-  // a fresh layout for every game; an engine map that cannot be made fully reachable is made again from the next seed
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const seed = setup.seed === null || setup.seed === undefined ? null : setup.seed + attempt * 104729;
+  // a fresh layout for every game; an engine map that cannot be made fully reachable, or is too uneven for the towns,
+  // is made again from the next seed (the best of the tries is kept)
+  const base = setup.seed === null || setup.seed === undefined ? (setup.engine ? Math.floor(Math.random() * 1e9) + 1 : null) : setup.seed;
+  const tries = [];
+  const make = async attempt => {
+    const seed = base === null ? null : base + attempt * 104729;
     await buildWorldWithProgress(setup.size, setup.land, setup.layout, seed, Boolean(setup.engine));
     layFords(setup.fords);
-    if (!ENGINE.on) break;
+    if (!ENGINE.on) return true;
     document.getElementById('loading').hidden = false;
-    document.getElementById('loadingLabel').textContent = 'Checking that everything can be reached...';
+    document.getElementById('loadingLabel').textContent = 'Checking that everything can be reached and is fair...';
     await nextFrame();
     ENGINE.report = validateWorld();
+    ENGINE.fairness = fairnessScore();
     document.getElementById('loading').hidden = true;
-    if (!ENGINE.report.stuck) break;
+    tries.push({ attempt, stuck: ENGINE.report.stuck, score: ENGINE.fairness.score });
+    return !ENGINE.report.stuck && ENGINE.fairness.score >= FAIR_MIN;
+  };
+  let good = false;
+  for (let attempt = 0; attempt < 4 && !good; attempt++) good = await make(attempt);
+  if (!good && base !== null) {
+    const best = [...tries].sort((a, b) => (a.stuck - b.stuck) || (b.score - a.score))[0];
+    if (best !== tries.at(-1)) await make(best.attempt);       // none was good enough: build the best of them again
   }
+  ENGINE.tries = tries;
   const starts = chooseStarts(setup.seats);
   setup.seats.forEach((seat, i) => {
     const [colour, value] = COLOURS[i];

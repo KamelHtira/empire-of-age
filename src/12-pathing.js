@@ -43,7 +43,7 @@ function treeExposed(tree, v) {
 
 // Send someone to a buried tree and they chop the nearest one on the edge of the forest
 function edgeTree(tree, v) {
-  if (!tree || tree.kind !== 'wood' || !v || treeExposed(tree, v)) return tree;
+  if (!tree || tree.kind !== 'wood' || tree.crate || !v || treeExposed(tree, v)) return tree;
   return nodes.filter(n => n.kind === 'wood' && n.left > 0 && Math.hypot(n.x - tree.x, n.z - tree.z) < 30)
     .sort((a, b) => Math.hypot(a.x - tree.x, a.z - tree.z) - Math.hypot(b.x - tree.x, b.z - tree.z))
     .find(n => treeExposed(n, v)) ?? tree;

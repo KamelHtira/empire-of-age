@@ -25,7 +25,8 @@ function setRally(e) {
   if (!hit) return;
   const foe = pickAt(e, units.filter(u => isEnemy(activeBuilding, u)), 0.9, 30) ??
     buildingUnder().find(b => isEnemy(activeBuilding, b));
-  issue({ type: 'rally', building: activeBuilding.id, bear: bear?.id, node: node?.id, foe: foe?.id,
+  const gang = groupBuildings.includes(activeBuilding) ? groupBuildings : [activeBuilding];      // a selected group shares one rally point
+  for (const b of gang) issue({ type: 'rally', building: b.id, bear: bear?.id, node: node?.id, foe: foe?.id,
     site: site?.object.userData.building.id, x: hit.point.x, z: hit.point.z });
 }
 
@@ -73,6 +74,7 @@ function pressedTwice(id, time) {
 }
 
 function selectOnly(list) {
+  inspected = null;
   units.forEach(v => setSelected(v, false));
   list.forEach(v => setSelected(v, true));
   selectBuilding(null);
@@ -121,8 +123,18 @@ function switchPlayer() {
 
 function shortcut(e) {
   const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
-  if (digit && e.shiftKey) {
-    groups[digit] = selectedUnits();
+  if (digit && (e.ctrlKey || e.metaKey)) {                 // Ctrl+1-9 makes a group, Shift+1-9 adds to it
+    e.preventDefault();
+    groups[digit] = selectedUnits().filter(v => v.owner === me);
+    showMessage(`Group ${digit}: ${groups[digit].length} units`);
+  } else if (digit && e.altKey && e.shiftKey) {            // Alt+Shift+1-9 takes the selected units out of the group
+    groups[digit] = (groups[digit] ?? []).filter(v => !v.selected);
+    showMessage(`Group ${digit}: ${groups[digit].length} units`);
+  } else if (digit && e.altKey) {                          // Alt+1-9 looks at the group
+    e.preventDefault();
+    centreOn((groups[digit] ?? []).filter(v => units.includes(v)));
+  } else if (digit && e.shiftKey) {
+    groups[digit] = [...new Set([...(groups[digit] ?? []), ...selectedUnits().filter(v => v.owner === me)])];
     showMessage(`Group ${digit}: ${groups[digit].length} units`);
   } else if (digit) {
     const members = (groups[digit] ?? []).filter(v => units.includes(v) && v.owner === me);
@@ -152,20 +164,17 @@ let fogged = false;                             // the lobby's fog of war settin
 const memory = new Map();                       // things seen before -> a frozen copy while out of sight
 let fogClock = 0;
 
-const unitSight = u => SIGHT[u.type] + (u.owner.upgrades?.has('libMaps') ? 2 : 0);
-const SIGHT = { discoverer: 16, scout: 15, villager: 9, soldier: 10, archer: 11, horseman: 12, horseArcher: 12, knight: 12, musketeer: 12, boat: 10, warboat: 12,
-  cannon: 10, culverin: 13, ram: 7 };
+const unitSight = u => SIGHT[u.type] + (u.owner.upgrades?.has('libMaps') ? LIBRARY.sight : 0);
 function sightOf(b) {
   const high = heightAt(b.x, b.z) > 1;
-  if (b.type === 'lighthouse' && b.progress >= 1) return high ? LIGHTHOUSE_WIDE : LIGHTHOUSE_SIGHT;      // twice the area from a hilltop
+  if (b.type === 'lighthouse' && b.progress >= 1) return high ? LIGHTHOUSE_WIDE : LIGHTHOUSE_SIGHT;
   return baseSight(b) + (high ? HIGH_SIGHT : 0);
 }
-const LIGHTHOUSE_SIGHT = 22, LIGHTHOUSE_WIDE = 31;
 function baseSight(b) {
-  if (b.progress < 1) return b.half + 4;
-  if (b.type === 'townCenter') return 21;
-  if (b.type === 'tower' || b.type === 'fortress') return b.range + 5;
-  return isBarrier(b.type) ? 6 : b.half + 9;
+  if (b.progress < 1) return b.half + BUILDING_SIGHT.unfinished;
+  if (b.type === 'townCenter') return BUILDING_SIGHT.townCenter;
+  if (b.type === 'tower' || b.type === 'fortress') return b.range + BUILDING_SIGHT.shooter;
+  return isBarrier(b.type) ? BUILDING_SIGHT.barrier : b.half + BUILDING_SIGHT.other;
 }
 
 // Is any unit or building of this team watching the spot? (The host asks before firing.)
@@ -239,6 +248,7 @@ function reveal(item, parts, seen) {
   for (const part of parts) part.visible = seen;
 }
 
+let revealClock = 0;
 function updateFog(dt) {
   if (!started) return;
   fogUniforms.fogAmount.value = fogActive() ? 1 : 0;
@@ -246,10 +256,17 @@ function updateFog(dt) {
     fogClock = 0.2;
     lookAround();
   }
-  const current = new Set([...buildings, ...nodes]);
+  // What the fog hides of the trees, rocks and berries only changes as people walk about, so it is worked out five times a
+  // second (at once for a new one); in between each keeps what it was told, still minus the trees off the screen
+  const sweep = (revealClock -= dt) <= 0;
+  if (sweep) revealClock = 0.2;
   for (const node of nodes) {
-    reveal(node, [node.group], watched(node.x, node.z));
-    if (veiled.size && uncovered(node.x, node.z)) node.group.visible = true;
+    if (sweep || node.seen === undefined) {
+      node.seen = watched(node.x, node.z);
+      reveal(node, [node.group], node.seen);
+      node.veil = Boolean(veiled.size) && uncovered(node.x, node.z);
+    }
+    node.group.visible = (node.seen || node.veil) && !node.off;    // off: a tree off the screen (see cullTrees)
   }
   for (const b of buildings) {
     const h = b.half - 0.2;
@@ -261,9 +278,12 @@ function updateFog(dt) {
     for (const extra of b.stage?.extras ?? []) extra.visible = seen;
   }
   // Something that was destroyed out of sight stays on the map until you look again
-  for (const [item, still] of memory) {
-    if (current.has(item)) continue;
-    if (!still || watched(...still.spot)) forget(item);
+  if (sweep && memory.size) {
+    const current = new Set([...buildings, ...nodes]);
+    for (const [item, still] of memory) {
+      if (current.has(item)) continue;
+      if (!still || watched(...still.spot)) forget(item);
+    }
   }
   for (const u of units) u.group.visible = u.owner.team === me.team || watched(u.group.position.x, u.group.position.z);
   for (const bear of bears) bear.group.visible = watched(bear.group.position.x, bear.group.position.z);
@@ -278,7 +298,7 @@ function updateFog(dt) {
 function resetFog() {
   for (const item of [...memory.keys()]) forget(item);
   fogPixels.fill(0);
-  fogClock = 0;
+  fogClock = revealClock = 0;
   newToMe.clear();
   veiled.clear();
 }
@@ -303,10 +323,20 @@ const COMMANDS = {
   },
 
   // A right click with units selected: what it means depends on what was under the mouse
+  // Shift+right-click: one more stop on the unit's route (a unit standing still starts at once)
   order(player, c) {
     let chosen = unitsOf(player, c.units);
     if (!chosen.length) return;
+    if (c.queue && onMap(c.x, c.z) && !c.foe && !c.target && !c.prey && !c.friend && !c.tower && !c.cotton && !c.site && !c.source) {
+      for (const u of chosen.filter(v => !v.giant || true)) {
+        if (u.type === 'villager' && !u.path.length && !u.route?.length && u.gather) continue;
+        (u.route ??= []).push({ x: c.x, z: c.z, march: Boolean(c.march) && Boolean(u.damage || u.siege) });
+        u.patrol = null;
+      }
+      return;
+    }
     for (const u of chosen) {                                              // a new order replaces the old one
+      u.route = u.patrol = null;
       u.march = u.resume = u.chart = u.buildPost = null;
       u.cut = false;
       u.known = Boolean(c.seen);          // could the player see where they pointed?
@@ -492,6 +522,28 @@ const COMMANDS = {
     if (building === activeBuilding) updateTrainButton();
   },
 
+  // Walk the given route over and over: out along the points, then back to where they stood
+  patrol(player, c) {
+    for (const u of unitsOf(player, c.units)) {
+      if (u.type === 'villager' || u.water && !u.damage) continue;
+      const here = { x: u.group.position.x, z: u.group.position.z };
+      const points = (c.points ?? []).filter(q => onMap(q.x, q.z)).map(q => ({ x: q.x, z: q.z, march: Boolean(u.damage) }));
+      if (!points.length) continue;
+      u.patrol = [...points, { ...here, march: Boolean(u.damage) }];
+      u.route = u.patrol.map(q => ({ ...q }));
+    }
+  },
+
+  // Halt: drop the walk, the chase, the route and the job
+  stop(player, c) {
+    for (const u of unitsOf(player, c.units)) {
+      u.route = u.patrol = null;
+      u.march = u.resume = u.chart = u.buildPost = u.target = u.formGroup = null;
+      u.gather = u.farm = null;
+      if (!u.board && !u.unload) u.path = [];
+    }
+  },
+
   // Everything in a building's menu: upgrades, selling, the age, gates, bridges and shelters
   action(player, c) {
     const building = buildingOf(player, c.building);
@@ -553,6 +605,7 @@ function issue(command) {
     command.seen = explored(command.x, command.z);
   }
   const plain = JSON.parse(JSON.stringify(command));     // nothing but data
+  notePlan(plain);
   if (plain.type === 'order') marker.material.color.set(plain.march ? 0xff3b30 : 0xffff00);
   if (!guest) return execute(me, plain);
   if (!net?.host?.open) return showMessage('Not connected to the host');
@@ -668,7 +721,7 @@ canvas.addEventListener('pointerdown', e => {
     const turning = performance.now() < faceUntil && myGuns().length && hit && !foe && !aimed && !prey;
     faceUntil = 0;
     if (turning) return issue({ type: 'face', units: myGuns().map(u => u.id), x: hit.point.x, z: hit.point.z });
-    issue({ type: 'order', march: e.ctrlKey || e.altKey || e.metaKey, units: chosen.map(u => u.id), x: hit?.point.x, z: hit?.point.z,
+    issue({ type: 'order', march: e.ctrlKey || e.altKey || e.metaKey, queue: e.shiftKey, units: chosen.map(u => u.id), x: hit?.point.x, z: hit?.point.z,
       foe: foe?.id, target: aimed?.id, prey: prey?.id, friend: friend?.id, tower: tower?.id,
       cotton: cotton?.id, site: site?.id, source: source?.id });
   }
@@ -695,7 +748,7 @@ canvas.addEventListener('pointerup', e => {
     return;
   }
   if (e.button !== 0 || !dragStart) return;
-  if (!e.shiftKey) units.forEach(v => setSelected(v, false));
+  if (!e.shiftKey) { units.forEach(v => setSelected(v, false)); inspected = null; }
   const walls = e.shiftKey ? [...pickedWalls] : [];              // Shift adds to the walls picked
   selectBuilding(null);
 
@@ -717,13 +770,15 @@ canvas.addEventListener('pointerup', e => {
   } else {
     aim(e);
     // Include buildings so you cannot click units through them
-    const live = [...buildings, ...units].filter(item => item.group.visible);
+    const live = [...buildings, ...units, ...bears].filter(item => item.group.visible);
     const solid = live.map(item => item.group).concat(live.flatMap(item => item.foundation ?? []));
     const hit = raycaster.intersectObjects(solid)
       .find(h => !h.object.isSprite && h.object.geometry.type !== 'RingGeometry');
-    const { unit, building } = hit?.object.userData ?? {};
+    const { building } = hit?.object.userData ?? {};
+    const unit = hit?.object.userData.unit ?? hit?.object.userData.bear;
     if (unit) {
       if (unit.owner === me) setSelected(unit, true);
+      else { inspected = unit; selectBuilding(null); }                // someone else's unit: just look at its card
       if (unit.owner === me && pressedTwice(unit, e.timeStamp)) {
         const centre = unit.group.position;
         units.filter(v => v.owner === me && v.type === unit.type && v.group.position.distanceTo(centre) <= SAME_TYPE_RADIUS)
@@ -819,6 +874,7 @@ addEventListener('keydown', e => {
   keys.add(e.code);
   if (e.repeat) return;
   shortcut(e);
+  if (macro(e)) return;
   const times = e.shiftKey ? queueMax(activeBuilding ?? {}) : 1;
   const queue = type => { for (let i = 0; i < times; i++) train(type); };
   if (e.code === 'KeyH') startPlacing('house');
@@ -1060,3 +1116,187 @@ minimap.addEventListener('pointerdown', e => {
 minimap.addEventListener('pointermove', e => { if (minimap.hasPointerCapture(e.pointerId)) lookThere(e); });
 minimap.addEventListener('contextmenu', e => e.preventDefault());
 
+
+// ---------- Button tips ----------
+// Right-click a menu button for a small card about it (it never does the button's job)
+const tipCard = document.createElement('div');
+Object.assign(tipCard.style, { position: 'fixed', zIndex: 20, display: 'none', pointerEvents: 'none', background: 'rgba(40,24,10,.94)',
+  border: '2px solid #c9a35a', borderRadius: '6px', color: '#fff', font: '12px/1.35 sans-serif', padding: '6px 9px', maxWidth: '250px' });
+document.body.append(tipCard);
+const relation = owner => owner === me ? 'yours' : owner.team === me.team ? `${owner.name} (ally)` : `${owner.name} (enemy)`;
+
+// A tip over each menu button: what it is, what it does, how strong it is
+const costWords = cost => Object.entries(cost ?? {}).map(([k, n]) => `${n} ${k === 'metal' ? 'iron' : k}`).join(', ');
+function tipFor(button) {
+  const { build, train, action } = button.dataset;
+  const key = build ?? train ?? action;
+  if (build) {
+    const cost = costWords(COSTS[build]);
+    return [`<b>${BUILDING_NAMES[build] ?? build}</b>`, BUILDING_NOTES[build], cost && `Costs ${cost}`, BUILDING_HP[build] && `Health ${BUILDING_HP[build]} · builds in ${BUILDINGS[build]?.buildTime ?? '?'} s (one villager)`];
+  }
+  if (train) {
+    const s = STATS[train] ?? {};
+    const range = s.range ? ` · range ${s.range}` : '';
+    return [`<b>${TITLES[train] ?? train}</b>`, `Costs ${costWords(COSTS[train])} · ${popCost(train)} pop · trains in ${TRAIN_TIMES[train] ?? DEFAULT_TRAIN_TIME} s`,
+      `Health ${s.hp} · attack ${s.siege ?? s.damage}${range} · speed ${s.speed}`, `Armor ${armorOf(train, 'melee')} / ${armorOf(train, 'pierce')} (melee / pierce)`];
+  }
+  if (UPGRADES[key]) return [`<b>${UPGRADES[key].name}</b>`, upgradeNote(key).replace(/^ \(|\)$/g, ''), `Costs ${costWords(COSTS[key])}`, UPGRADES[key].needs && `Needs ${UPGRADES[UPGRADES[key].needs].name}`];
+  if (SHIPMENTS[key]) return [`<b>${SHIPMENTS[key].name}</b>`, 'A crate arrives at the town center; villagers unpack it', `Costs ${SHIPMENTS[key].xp} xp`];
+  if (key === 'advance') return [`<b>Advance to the next age</b>`, 'Unlocks new buildings, units and upgrades', `Costs ${costWords(COSTS.advance)}`];
+  return [];
+}
+menu.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  const button = e.target.closest('button');
+  const lines = button ? tipFor(button).filter(Boolean) : [];
+  if (!lines.length) { tipCard.style.display = 'none'; return; }
+  tipCard.innerHTML = lines.join('<br>');
+  tipCard.style.display = 'block';
+  const r = button.getBoundingClientRect();
+  tipCard.style.left = Math.max(4, Math.min(r.left, innerWidth - 260)) + 'px';
+  tipCard.style.top = Math.max(4, r.top - tipCard.offsetHeight - 8) + 'px';
+});
+addEventListener('pointerdown', () => { tipCard.style.display = 'none'; }, true);
+
+// ---------- Routes, patrol, finders ----------
+// Each unit keeps a list of stops (u.route); when it is standing free, it sets off for the next one
+function startLeg(u, point) {
+  moveUnits([u], point);
+  if (point.march && (u.damage || u.siege) && u.type !== 'villager') {
+    u.march = (u.formDest ?? u.path.at(-1))?.clone() ?? new THREE.Vector2(point.x, point.z);
+    u.marchTries = 0;
+  }
+}
+function updateRoutes() {
+  for (const u of units) {
+    if (!u.route && !u.patrol) continue;
+    if (u.board || u.unload || u.target || u.march || u.path.length) continue;
+    if (!u.route?.length && u.patrol) u.route = u.patrol.map(q => ({ ...q }));
+    if (!u.route?.length) { u.route = null; continue; }
+    startLeg(u, u.route.shift());
+  }
+}
+
+// This screen's own record of the stops it has given, so it can draw them (a friend's game does not send them)
+const plans = new Map();
+function notePlan(c) {
+  if (c.type === 'stop') { for (const id of c.units) plans.delete(id); return; }
+  if (c.type !== 'order' || c.x == null) return;
+  const queued = c.queue && !c.foe && !c.target && !c.prey && !c.friend && !c.tower && !c.cotton && !c.site && !c.source;
+  for (const id of c.units) plans.set(id, queued ? [...(plans.get(id) ?? []), { x: c.x, z: c.z }] : [{ x: c.x, z: c.z }]);
+}
+const planLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffe14a, depthTest: false }));
+planLine.renderOrder = 10;
+planLine.frustumCulled = false;
+scene.add(planLine);
+const planDots = [];
+function drawPlans() {
+  for (const [id, points] of plans) {
+    const u = units.find(v => v.id === id);
+    if (!u || !u.group.visible && u.owner !== me) { plans.delete(id); continue; }
+    while (points.length && Math.hypot(points[0].x - u.group.position.x, points[0].z - u.group.position.z) < 2.5) points.shift();
+    if (!points.length) plans.delete(id);
+  }
+  const leader = selectedUnits().find(v => plans.get(v.id)?.length > 1 || (v.route?.length || v.patrol));
+  const points = leader ? plans.get(leader.id) ?? [] : [];
+  planDots.forEach(d => { d.visible = false; });
+  if (!leader || points.length < 2) { planLine.visible = false; return; }
+  const path = [leader.group.position, ...points.map(q => new THREE.Vector3(q.x, heightAt(q.x, q.z) + 0.3, q.z))];
+  planLine.geometry.setFromPoints(path.map(q => new THREE.Vector3(q.x, q.y + 0.3, q.z)));
+  planLine.visible = true;
+  points.forEach((q, i) => {
+    if (!planDots[i]) { planDots[i] = box(0.5, 0.5, 0.5, 0xffe14a); planDots[i].material = planDots[i].material.clone(); scene.add(planDots[i]); }
+    planDots[i].visible = true;
+    planDots[i].position.set(q.x, heightAt(q.x, q.z) + 0.5, q.z);
+  });
+}
+
+// Attack-move by key: press, then left-click the ground
+let marchArmed = false;
+canvas.addEventListener('pointerdown', e => {
+  if (!marchArmed) return;
+  marchArmed = false;
+  if (e.button !== 0) return;
+  e.stopImmediatePropagation();
+  aim(e);
+  const hit = raycaster.intersectObjects([catcher, ...hillMeshes])[0];
+  const mine = selectedUnits().filter(v => v.owner === me);
+  if (hit && mine.length) issue({ type: 'order', march: true, queue: e.shiftKey, units: mine.map(u => u.id), x: hit.point.x, z: hit.point.z });
+}, true);
+
+const idleSoldier = v => v.owner === me && v.damage && v.type !== 'villager' && !v.water && !v.path.length && !v.target && !v.march && !v.board && !v.route?.length;
+const myArmy = () => units.filter(v => v.owner === me && v.damage && v.type !== 'villager' && !v.water);
+let idleSoldierIndex = 0;
+function macro(e) {
+  const ctrl = e.ctrlKey || e.metaKey;
+  const act = fn => { e.preventDefault(); fn(); return true; };
+  if (ctrl && e.shiftKey) {
+    if (e.code === 'KeyS') return act(() => {
+      const mine = selectedUnits().filter(v => v.owner === me);
+      if (mine.length) issue({ type: 'stop', units: mine.map(u => u.id) });
+    });
+    if (e.code === 'KeyZ') return act(() => {
+      if (!selectedUnits().some(v => v.owner === me)) return;
+      marchArmed = true;
+      showMessage('Attack-move: left-click the ground (Shift adds a stop)');
+    });
+    if (e.code === 'KeyP') return act(() => {
+      const mine = selectedUnits().filter(v => v.owner === me && v.type !== 'villager');
+      const points = plans.get(mine[0]?.id) ?? [];
+      if (!points.length) return showMessage('Shift+right-click some stops first, then patrol');
+      issue({ type: 'patrol', units: mine.map(u => u.id), points });
+      showMessage('Patrolling: out along the stops and back');
+    });
+    if (e.code === 'Backquote') return act(() => {
+      const idle = units.filter(v => v.owner === me && v.type === 'villager' && !v.path.length && !v.job && !v.gather && !v.target && !v.board && !v.farm);
+      if (!idle.length) return showMessage('No idle villagers');
+      selectOnly(idle);
+      centreOn(idle);
+    });
+    if (e.code === 'F3') return act(() => {
+      const army = myArmy();
+      if (!army.length) return showMessage('No military units');
+      selectOnly(army);
+    });
+  }
+  if (ctrl && e.code === 'F3') return act(() => {
+    const idle = units.filter(idleSoldier);
+    if (!idle.length) return showMessage('No idle military');
+    selectOnly(idle);
+  });
+  if (!ctrl && !e.shiftKey && !e.altKey) {
+    if (e.code === 'F4') return act(() => {
+      const idle = units.filter(idleSoldier);
+      if (!idle.length) return showMessage('No idle military');
+      const one = idle[idleSoldierIndex++ % idle.length];
+      selectOnly([one]);
+      centreOn([one]);
+    });
+    if (e.code === 'F3') return act(() => {
+      const hero = units.find(v => v.owner === me && v.type === 'discoverer');
+      if (!hero) return showMessage('No Discoverer');
+      selectOnly([hero]);
+      centreOn([hero]);
+    });
+    if (e.code === 'F1') return act(goHome);
+  }
+  return false;
+}
+
+// ---------- Trees outside the screen are not drawn ----------
+// Three would skip each off-screen tree anyway, but only after visiting it; with thousands of trees it is cheaper to leave
+// them out of the walk altogether. This only marks them (node.off); the fog pass, which sets every node's visibility each
+// frame, then hides the marked ones. The margin keeps the shadows of trees just off the screen.
+const cullFrustum = new THREE.Frustum(), cullMatrix = new THREE.Matrix4(), cullSphere = new THREE.Sphere();
+let cullFrame = 0;
+function cullTrees() {
+  if (!started || gallery || (cullFrame++ & 1)) return;           // twice a second is plenty at 60 frames; every other frame
+  camera.updateMatrixWorld();
+  cullFrustum.setFromProjectionMatrix(cullMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  cullSphere.radius = 11;
+  for (const node of nodes) {
+    if (node.kind !== 'wood') continue;
+    cullSphere.center.set(node.x, 0, node.z);
+    node.off = !cullFrustum.intersectsSphere(cullSphere);
+  }
+}

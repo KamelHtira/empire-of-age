@@ -687,11 +687,14 @@ function generateLand() {
   // running through it, so an army has to funnel through a gap a dozen units wide
   function raiseChokes() {
     ENGINE.params.chokes = [];
+    // every choke is the same size and the same distance from the river, so neither side of the river gets the better road;
+    // a road whose twin on the other bank cannot be walled is left open on both banks
+    const reachX = RIVER_HALF + 14 + rand() * 12, length = 22 + rand() * 8, thick = 2 + Math.floor(rand() * 2);
+    const spot = (row, side) => { const z0 = row * roadV(0), xc = riverX(z0) + side * reachX; return [xc, row * roadV(xc)]; };
+    const fits = (row, side) => { const [xc, roadZ] = spot(row, side); return inHeart(xc, roadZ) && !STARTS.some(st => Math.hypot(xc - st.x, roadZ - st.z) < home + 14); };
     for (const row of [-1, 1]) for (const side of [-1, 1]) {
-      const reachX = RIVER_HALF + 14 + rand() * 12;
-      const z0 = row * roadV(0), xc = riverX(z0) + side * reachX;
-      const roadZ = row * roadV(xc), length = 22 + rand() * 8, thick = 2 + Math.floor(rand() * 2);
-      if (!inHeart(xc, roadZ) || STARTS.some(st => Math.hypot(xc - st.x, roadZ - st.z) < home + 14)) continue;
+      if (!fits(row, -1) || !fits(row, 1)) continue;
+      const [xc, roadZ] = spot(row, side);
       let walled = 0;
       for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
         const [x, z] = centre(i + lo, j + lo);

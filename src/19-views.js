@@ -208,7 +208,7 @@ function applyGraphics() {
   scene.traverse(part => { for (const material of [part.material].flat()) if (material) material.needsUpdate = true; });
   natureNow = lowGraphics ? 'old' : savedNature();
   rockCubes.value = natureNow === 'voxel' ? 1 : 0;
-  for (const node of nodes) if (!node.fish && !node.meat) dressNode(node.group.children[0], node.kind, node.x, node.z);
+  for (const node of nodes) if (!node.fish && !node.meat && !node.crate) dressNode(node.group.children[0], node.kind, node.x, node.z);
   cleared = '';
   scatterScenery();
   for (const [i, area] of grown) {                        // and the squares opened since the start
@@ -641,8 +641,10 @@ renderer.setAnimationLoop(() => {
   } else frame(step);
   updateLab(step);
   updateLight();
+  lap('light');
   drawThroughGlasses();
   outlineHidden();
+  lap('draw');
 });
 
 // Browsers stop drawing a tab you have switched away from. The host keeps the game going anyway.

@@ -144,7 +144,7 @@ function updateGathering(dt) {
       if (!drop) continue;
       if (drop.distance < (v.water ? 2 : 0.6)) {
         // Meat brought to a hunting lodge is worth a quarter more, and hunting lore adds another quarter
-        const bonus = v.cargo.meat ? (drop.building.type === 'huntingLodge' ? 0.25 : 0) + (v.owner.upgrades.has('libHunting') ? 0.25 : 0) : 0;
+        const bonus = v.cargo.meat ? (drop.building.type === 'huntingLodge' ? LODGE_MEAT : 0) + (v.owner.upgrades.has('libHunting') ? LIBRARY.meat : 0) : 0;
         v.owner.stock[v.cargo.kind] += Math.round(v.cargo.amount * (1 + bonus));
         v.cargo.amount = 0;
         v.cargo.meat = false;

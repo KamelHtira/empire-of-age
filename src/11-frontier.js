@@ -456,9 +456,10 @@ ringButton.style.cssText = 'margin-top:6px;font:12px monospace;cursor:pointer';
 ringButton.onclick = () => { openRing(); ringButton.blur(); };
 meter.append(meterText, ringButton);
 document.body.appendChild(meter);
-let meterHidden = false, meterFrame = 0, frames = 0, slowest = 0, meterSince = 0, pathMapMs = 0;
+let showTimings = true, meterHidden = false, meterFrame = 0, frames = 0, slowest = 0, meterSince = 0, pathMapMs = 0;
 addEventListener('keydown', e => {
   if (e.code === 'Backslash' && e.target.tagName !== 'INPUT') meterHidden = !meterHidden;
+  if (e.code === 'KeyT' && e.shiftKey && e.target.tagName !== 'INPUT') showTimings = !showTimings;
 });
 function showMeter() {
   const now = performance.now();
@@ -477,12 +478,42 @@ function showMeter() {
     `Draw calls      ${calls}`,
     `Triangles       ${Math.round(triangles / 1000)}k`,
     `Path map build  ${Math.round(pathMapMs)} ms`,
+    ...(showTimings ? ['', 'ms per frame (Shift+T hides)', ...Object.entries(timings).filter(([, ms]) => ms / frames >= 0.05).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([name, ms]) => `${name.padEnd(14)}${(ms / frames).toFixed(1)}`)] : []),
     ...(performance.memory ? [`Memory          ${Math.round(performance.memory.usedJSHeapSize / 1048576)} MB`] : []),
   ].join('\n');
   ringButton.style.display = guest || players.some(p => p.friend) ? 'none' : 'block';
   frames = slowest = 0;
+  for (const k in timings) timings[k] = 0;
   meterSince = now;
 }
+
+// ---------- Map report (F9) ----------
+// How the world was made: the seed, every try and its fairness score, what each town got, and what each step took and added
+const mapReport = document.createElement('div');
+mapReport.style.cssText = 'position:fixed;right:10px;top:10px;z-index:30;display:none;background:rgba(0,0,0,.85);color:#fff;font:12px monospace;padding:8px 10px;border-radius:4px;white-space:pre;max-height:90vh;overflow:auto';
+document.body.appendChild(mapReport);
+function showMapReport() {
+  const E = ENGINE, lines = [];
+  if (!E.on) lines.push('Classic map: every town is a mirror of the others, so there is nothing to score.');
+  else {
+    lines.push(`Engine map ${HEART}  seed ${E.seed}`);
+    lines.push(`Tries: ${(E.tries ?? []).map(t => `${t.score}${t.stuck ? ' (stuck)' : ''}`).join(', ')}   needs ${typeof FAIR_MIN === 'number' ? FAIR_MIN : '?'}`);
+    if (E.fairness) lines.push(`Fairness ${E.fairness.score} / 100`, ...Object.entries(E.fairness.parts).map(([k, v]) => `  lost for ${k.padEnd(10)} ${v}`));
+    lines.push('', 'Per town: gold  iron  berries  bears  ruins');
+    (E.share ?? []).forEach((s, i) => lines.push(`  town ${i + 1}    ${String(s.gold).padStart(3)}  ${String(s.metal).padStart(4)}  ${String(s.berries).padStart(7)}  ${String(s.bears).padStart(5)}  ${String(E.ruins?.[i] ?? '-').padStart(5)}`));
+    lines.push(`Contested piles ${E.contested ?? 0}   choke walls ${(E.params.chokes ?? []).length}   streams ${(E.params.streams ?? []).length}`);
+    lines.push('', 'Steps (ms, then what the world held after it)');
+    for (const s of E.log ?? []) lines.push(`  ${s.name.slice(0, 38).padEnd(38)} ${String(Math.round(s.ms)).padStart(5)}  ${s.nodes} nodes ${s.sites} sites ${s.bears} animals`);
+  }
+  lines.push('', 'F9 hides this');
+  mapReport.textContent = lines.join('\n');
+}
+addEventListener('keydown', e => {
+  if (e.code !== 'F9' || !started) return;
+  e.preventDefault();
+  mapReport.style.display = mapReport.style.display === 'none' ? 'block' : 'none';
+  if (mapReport.style.display === 'block') showMapReport();
+});
 
 // ---------- The world ----------
 // Made once when the page opens, and again if the game is to be played on another size
@@ -570,12 +601,16 @@ async function buildWorldWithProgress(size, terrain, layout, seed, engine = fals
   const bar = document.getElementById('loadingBar'), label = document.getElementById('loadingLabel'), screen = document.getElementById('loading');
   screen.hidden = false;
   const steps = worldSteps(size, terrain, layout, seed);
+  const log = [];                                       // what each step took and what the world held after it (F9 shows it)
   for (const [i, [name, work]] of steps.entries()) {
     label.textContent = name + '...';
     bar.style.width = `${Math.round(i / steps.length * 100)}%`;
     await nextFrame();
+    const began = performance.now();
     seed === null ? work() : withSeed(seed + i * 7919, work);
+    log.push({ name, ms: performance.now() - began, nodes: nodes.length, bears: bears.length, sites: sites.length });
   }
+  ENGINE.log = log;
   bar.style.width = '100%';
   await nextFrame();
   screen.hidden = true;
