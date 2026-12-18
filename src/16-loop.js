@@ -74,7 +74,7 @@ function answer(victim, attacker) {
   }
 }
 
-function damage(victim, attacker) {
+function damage(victim, attacker, part = 1) {
   if (victim.type === 'cart') return;                  // the trade wagon cannot be hurt
   if (victim.deer) {                                    // deer never fight back: they run, and the herd with them
     const from = attacker.group?.position ?? { x: attacker.x, z: attacker.z };
@@ -91,7 +91,7 @@ function damage(victim, attacker) {
   const from = attacker.group.position, at = victim.half ? { x: victim.x, z: victim.z } : victim.group.position;
   const downhill = (heightAt(from.x, from.z) - heightAt(at.x, at.z) > 0.8 ? HIGH_BONUS : 1) * shooterBonus(attacker);
   if (victim.half) return damageBuilding(victim, (attacker.siege ?? attacker.damage * (BUILDING_BITE[attacker.type] ?? 0.25)) * downhill);
-  const hit = attacker.damage * downhill * matchup(attacker.type, victim.type);
+  const hit = attacker.damage * downhill * matchup(attacker.type, victim.type) * part;
   victim.hp -= Math.max(0.3, hit - armorOf(victim.type, attackKind(attacker.type)));
   if (victim.type !== 'bear') victim.slowed = HIT_SLOW_TIME;     // people and their machines; not bears or guardians
   if (!attacker.half && attacker.group) {                // a shove away from whatever hit it; a kill sends it flying

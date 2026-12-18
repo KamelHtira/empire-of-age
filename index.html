@@ -545,6 +545,7 @@ const MILL_SPOTS = [[-3.8, -3.6], [-2.4, -3.6], [2.4, -3.6], [3.8, -3.6], [-3.8,
 const CARRY = 10;               // how much a villager carries per trip
 const carryOf = v => v.owner.upgrades.has('libCarry') ? CARRY * LIBRARY.carry : CARRY;
 const GATHER_RATE = 0.7;          // resources per second
+const CRATE_RATE = 5, CRATE_LOAD = 3;    // goods sent from home are packed ready: unpacked this much faster, and more carried
 const MELEE_RELOAD = 1.67;       // seconds between a hand weapon's blows (everyone else: ATTACK_COOLDOWN, or their own)
 const STATS = {
   villager: { hp: 30, damage: 2.4, speed: UNIT_SPEED, radius: BODY_RADIUS, range: 6 },   // a small bow; used only when ordered
@@ -643,7 +644,11 @@ const BUILDING_HP = { townCenter: 2400, fortress: 3500, house: 400, mill: 450, b
 const ARROW_SPEED = 22;
 // How steady each shooter's aim is; it drops with distance and against a target on the move
 const ACCURACY = { archer: 0.95, horseArcher: 0.8, musketeer: 0.95, warboat: 0.8 };
-const BLOCK_CHANCE = 0.6;      // an enemy standing in the line of fire often takes the arrow instead
+const ARROW_STRETCH = 3;       // how far from its mark a shot comes low enough to hit somebody
+const ARROW_GRAZE = 0.2;       // and how near to a body it has to pass
+const ARROW_HEAD = 1.4;        // higher than this it goes over a person (bigger bodies stand higher)
+const STRAY_DAMAGE = 0.5;      // what it does to somebody it was not meant for
+const ARCING = ['archer', 'horseArcher'], ARC = 0.25;    // their arrows fly high: this much of the distance
 // A cannon ball hurts everyone near where it lands. Horses are quick to get clear: only those close to the middle are caught.
 const HORSE_SPLASH = 1;         // against the full blast radius of 2.5 for everyone else
 const POST_COST = COSTS.post;
@@ -5245,27 +5250,14 @@ const arrows = [];
 const shots = [];               // arrows fired since the last message to friends
 
 
-function shoot(attacker, victim, offset = 0) {
-  const heavy = Boolean(attacker.splash) || attacker.type === 'culverin';
-  let miss = false;
-  if (!guest && attacker.owner && !heavy && !victim.half && !victim.deer) {             // the host decides; friends only watch
-    const from = attacker.group.position, to = victim.group.position;
-    const dx = to.x - from.x, dz = to.z - from.z, length = Math.hypot(dx, dz) || 1;
-    let along = length;
-    if (Math.random() < BLOCK_CHANCE) {
-      for (const u of units) {
-        if (u === victim || u.water || !isEnemy(attacker, u)) continue;
-        const px = u.group.position.x - from.x, pz = u.group.position.z - from.z;
-        const t = (px * dx + pz * dz) / length;
-        if (t < 1.5 || t >= along - 0.3) continue;
-        if (Math.abs(px * dz - pz * dx) / length < u.radius * 0.9) [victim, along] = [u, t];
-      }
-    }
-    const aim = victim.group.position;
-    const far = Math.hypot(aim.x - from.x, aim.z - from.z) / (attacker.range ?? 10);
-    const chance = Math.min(0.95, Math.max(0.3, (ACCURACY[attacker.type] ?? 0.9) - 0.3 * far - (victim.path?.length ? 0.1 : 0)));
-    miss = Math.random() > chance;
-  }
+// A shot flies to where its target stood when it was loosed, and never turns: whoever walks off is missed
+function shoot(attacker, victim, offset = 0, told) {
+  const splash = Boolean(attacker.splash), heavy = splash || attacker.type === 'culverin';
+  const speed = splash ? 16 : heavy ? 32 : ARROW_SPEED;
+  const homes = Boolean(victim.half || victim.deer);       // a wall stands still, and a hunter's arrow finds its deer
+  const spot = victim.group.position.clone();
+  if (!homes && told) spot.set(told[0], heightAt(told[0], told[1]), told[1]);
+  else if (!homes && !guest) aimShot(attacker, victim, spot, speed, heavy);          // the host decides; friends only watch
   const mesh = heavy ? (attacker.splash ? box(0.4, 0.4, 0.4, 0x15161a) : box(0.2, 0.2, 0.2, 0x15161a))
     : attacker.type === 'discoverer' ? box(0.12, 0.12, 0.3, 0x2a2a2e)
     : attacker.fire ? box(0.18, 0.18, 0.8, 0xff7a1a) : box(0.08, 0.08, 0.7, 0xf5e6b8);
@@ -5274,57 +5266,95 @@ function shoot(attacker, victim, offset = 0) {
   scene.add(mesh);
   if (!guest && players.some(player => player.conn)) {
     const { x, y, z } = attacker.group.position;
-    shots.push([x, y, z, attacker.muzzle ?? 1, offset, attacker.splash ?? 0, attacker.type ?? '', attacker.fire ? 1 : 0, victim.id]);
+    shots.push([x, y, z, attacker.muzzle ?? 1, offset, attacker.splash ?? 0, attacker.type ?? '', attacker.fire ? 1 : 0, victim.id,
+      Math.round(spot.x * 100) / 100, Math.round(spot.z * 100) / 100]);
   }
-  const spot = victim.group.position.clone();
-  if (miss) {                                              // it flies past, a little to one side and beyond
-    const from = attacker.group.position, dx = spot.x - from.x, dz = spot.z - from.z, length = Math.hypot(dx, dz) || 1;
-    const beyond = 0.5 + Math.random() * 1.5, aside = (Math.random() < 0.5 ? -1 : 1) * (0.8 + Math.random() * 0.9);
-    spot.x += dx / length * beyond - dz / length * aside;
-    spot.z += dz / length * beyond + dx / length * aside;
-  }
-  arrows.push({ mesh, attacker, victim, miss, speed: attacker.splash ? 16 : heavy ? 32 : ARROW_SPEED, spot });
+  arrows.push({ mesh, attacker, victim, speed, spot, homes, from: mesh.position.clone(), flown: 0,
+    arc: ARCING.includes(attacker.type) ? ARC : 0 });
 }
 
-function land(attacker, victim, centre = victim.group.position) {
+// Where to send it. A walker is led: aimed at where its path takes it while the shot is in the air, so only a change
+// of course gets clear. A poor shot comes down a little way off.
+function aimShot(attacker, victim, spot, speed, heavy) {
+  const from = attacker.group.position, here = victim.group.position;
+  if (victim.path?.length) {
+    const pace = (victim.target ? victim.speed : victim.groupSpeed ?? victim.speed) * (victim.slowed > 0 ? 1 - HIT_SLOW : 1);
+    for (let pass = 0; pass < 2; pass++) {                  // twice: the longer flight to the new spot counts too
+      let ahead = pace * Math.hypot(spot.x - from.x, spot.z - from.z) / speed, x = here.x, z = here.z;
+      for (const next of victim.path) {
+        const dx = next.x - x, dz = next.y - z, leg = Math.hypot(dx, dz);
+        if (leg >= ahead) {
+          if (leg) { x += dx / leg * ahead; z += dz / leg * ahead; }
+          break;
+        }
+        x = next.x; z = next.y; ahead -= leg;
+      }
+      spot.set(x, heightAt(x, z), z);
+    }
+  }
+  if (heavy || !attacker.owner) return;
+  const far = Math.hypot(spot.x - from.x, spot.z - from.z) / (attacker.range ?? 10);
+  const chance = Math.min(0.95, Math.max(0.3, (ACCURACY[attacker.type] ?? 0.9) - 0.3 * far));
+  if (Math.random() <= chance) return;
+  const turn = Math.random() * Math.PI * 2, off = 0.5 + Math.random() * (0.5 + far);
+  spot.x += Math.cos(turn) * off;
+  spot.z += Math.sin(turn) * off;
+}
+
+// A shot with a blast hurts whoever is near where it comes down; the rest hurt the one they hit
+function land(attacker, victim, centre = victim.group.position, part = 1) {
   if (guest) return;              // only the host decides what gets hurt
   const caught = o => Math.hypot(o.group.position.x - centre.x, o.group.position.z - centre.z)
     <= (GROUPS.horse.includes(o.type) ? Math.min(HORSE_SPLASH, attacker.splash) : attacker.splash);
   const hit = attacker.splash
-    ? [victim, ...[...bears, ...units.filter(u => isEnemy(attacker, u))]
+    ? [...(victim.half || caught(victim) ? [victim] : []), ...[...bears, ...units.filter(u => isEnemy(attacker, u))]
       .filter(o => o !== victim && caught(o))]
     : [victim];
-  for (const other of hit) if (other.hp > 0 && alive(other)) damage(other, attacker);
+  for (const other of hit) if (other.hp > 0 && alive(other)) damage(other, attacker, part);
+}
+
+// The first body of the side being shot at that the shot touched while moving from one point to the next
+function struckBy(victim, ax, ay, az, bx, by, bz) {
+  const beasts = !victim.owner, side = victim.owner?.team;
+  const dx = bx - ax, dz = bz - az, length = dx * dx + dz * dz || 1;
+  let found = null, first = Infinity;
+  for (const o of beasts ? bears : units) {
+    if (beasts ? o.deer : o.owner.team !== side) continue;
+    const { x, y, z } = o.group.position;
+    const t = Math.min(1, ((x - ax) * dx + (z - az) * dz) / length);
+    // Already passed. Others are cleared if the shot is over their heads; the one it was meant for is not, or
+    // walking straight at a bow would slip under every long shot.
+    if (t <= 0 || (o !== victim && ay + (by - ay) * t - y > ARROW_HEAD + o.radius - BODY_RADIUS)) continue;
+    if (t < first && Math.hypot(x - ax - dx * t, z - az - dz * t) < o.radius + ARROW_GRAZE) [found, first] = [o, t];
+  }
+  return found;
 }
 
 function updateArrows(dt) {
   for (let i = arrows.length - 1; i >= 0; i--) {
-    const { mesh, attacker, victim, speed, spot, miss } = arrows[i];
+    const arrow = arrows[i], { mesh, attacker, victim, speed, spot, from, arc, homes } = arrow;
     const living = victim.hp > 0 && alive(victim);
-    if (living && !miss) spot.copy(victim.group.position);
-    const aimAt = spot.clone().setY(spot.y + 0.8);
-    const step = speed * dt;
-    mesh.lookAt(aimAt);
-    // a shot whose target has died carries on to where it stood, rather than vanishing in mid air
-    if (mesh.position.distanceTo(aimAt) > step) {
-      mesh.position.add(aimAt.sub(mesh.position).setLength(step));
-      continue;
-    }
+    if (living && homes) spot.copy(victim.group.position);
+    const goal = spot.clone().setY(spot.y + 0.8);
+    const far = Math.max(0.01, Math.hypot(goal.x - from.x, goal.z - from.z));
+    const left = far - arrow.flown, was = mesh.position.clone();
+    arrow.flown += speed * dt;
+    const t = Math.min(1, arrow.flown / far), peak = arc * far;
+    mesh.position.lerpVectors(from, goal, t).y += 4 * peak * t * (1 - t);        // up, then down
+    mesh.lookAt(mesh.position.x + goal.x - from.x, mesh.position.y + goal.y - from.y + 4 * peak * (1 - 2 * t),
+      mesh.position.z + goal.z - from.z);
+    // Only the last stretch can hit: before that it is high, or still among the shooter's own
+    const struck = !homes && !attacker.splash && left - speed * dt < ARROW_STRETCH
+      ? struckBy(victim, was.x, was.y, was.z, mesh.position.x, mesh.position.y, mesh.position.z) : null;
+    if (!struck && t < 1) continue;
     scene.remove(mesh);
     arrows.splice(i, 1);
-    if (miss) {
-      puff(spot.x, heightAt(spot.x, spot.z) + 0.2, spot.z, 2, 0x8a7a62);        // it sticks in the ground
-      continue;
-    }
-    if (attacker.splash) blast(spot.x, spot.z, attacker.splash);
-    if (living || attacker.splash) land(attacker, victim, spot);
-    else {                                                                     // the target fell on the way: it hits the ground, or whoever stepped in
-      puff(spot.x, heightAt(spot.x, spot.z) + 0.2, spot.z, attacker.type === 'culverin' ? 4 : 2, 0x8a7a62);
-      if (attacker.type === 'culverin' && !guest) {
-        const near = units.find(u => isEnemy(attacker, u) && u.hp > 0 && Math.hypot(u.group.position.x - spot.x, u.group.position.z - spot.z) < 1);
-        if (near) land(attacker, near, spot);
-      }
-    }
+    if (struck) land(attacker, struck, spot, struck === victim ? 1 : STRAY_DAMAGE);
+    else if (attacker.splash) {
+      blast(spot.x, spot.z, attacker.splash);
+      land(attacker, victim, spot);
+    } else if (homes && living) land(attacker, victim);
+    else puff(spot.x, heightAt(spot.x, spot.z) + 0.2, spot.z, attacker.type === 'culverin' ? 4 : 2, 0x8a7a62);        // it sticks in the ground
   }
 }
 
@@ -10456,7 +10486,8 @@ function updateGathering(dt) {
     }
     const node = v.gather;
 
-    if (v.cargo.amount >= carryOf(v) || node.left <= 0) {
+    const load = carryOf(v) * (node.crate ? CRATE_LOAD : 1);
+    if (v.cargo.amount >= load || node.left <= 0) {
       const drop = dropOff(v);
       if (!drop) continue;
       if (drop.distance < (v.water ? 2 : 0.6)) {
@@ -10494,9 +10525,9 @@ function updateGathering(dt) {
     if (inReach) {
       v.path = [];
       v.working = true;
-      v.work = (v.work ?? 0) + dt * GATHER_RATE * (v.owner.upgrades.has('tools') && v.type === 'villager' ? UPGRADE : 1);
+      v.work = (v.work ?? 0) + dt * GATHER_RATE * (node.crate ? CRATE_RATE : 1) * (v.owner.upgrades.has('tools') && v.type === 'villager' ? UPGRADE : 1);
       v.group.rotation.y = Math.atan2(dx, dz);
-      while (v.work >= 1 && node.left > 0 && v.cargo.amount < carryOf(v)) {
+      while (v.work >= 1 && node.left > 0 && v.cargo.amount < load) {
         v.work -= 1;
         node.left -= 1;
         v.cargo.amount += 1;
@@ -13298,7 +13329,7 @@ function answer(victim, attacker) {
   }
 }
 
-function damage(victim, attacker) {
+function damage(victim, attacker, part = 1) {
   if (victim.type === 'cart') return;                  // the trade wagon cannot be hurt
   if (victim.deer) {                                    // deer never fight back: they run, and the herd with them
     const from = attacker.group?.position ?? { x: attacker.x, z: attacker.z };
@@ -13315,7 +13346,7 @@ function damage(victim, attacker) {
   const from = attacker.group.position, at = victim.half ? { x: victim.x, z: victim.z } : victim.group.position;
   const downhill = (heightAt(from.x, from.z) - heightAt(at.x, at.z) > 0.8 ? HIGH_BONUS : 1) * shooterBonus(attacker);
   if (victim.half) return damageBuilding(victim, (attacker.siege ?? attacker.damage * (BUILDING_BITE[attacker.type] ?? 0.25)) * downhill);
-  const hit = attacker.damage * downhill * matchup(attacker.type, victim.type);
+  const hit = attacker.damage * downhill * matchup(attacker.type, victim.type) * part;
   victim.hp -= Math.max(0.3, hit - armorOf(victim.type, attackKind(attacker.type)));
   if (victim.type !== 'bear') victim.slowed = HIT_SLOW_TIME;     // people and their machines; not bears or guardians
   if (!attacker.half && attacker.group) {                // a shove away from whatever hit it; a kill sends it flying
@@ -14457,7 +14488,7 @@ function think(brain) {
 // ---------- Online ----------
 // The host's browser runs the only real game. It sends everyone the state of the world,
 // and friends send back the same commands a local player gives.
-const NET_VERSION = 47;                          // both sides must run the same copy of the game
+const NET_VERSION = 48;                          // both sides must run the same copy of the game
 const GAME_ID = 'empire-of-age-';
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';      // nothing that looks like something else
 const SEND_EVERY = 1 / 15;
@@ -15006,9 +15037,9 @@ function applyState(state) {
     Object.assign(bear, { hp, swings, target: thing(target), net: { x, y: 0, z, rot }, path: moving ? [new THREE.Vector2(x, z)] : [] });
   }
 
-  for (const [x, y, z, muzzle, offset, splash, type, fire, victim] of document.hidden ? [] : state.shots) {
+  for (const [x, y, z, muzzle, offset, splash, type, fire, victim, sx, sz] of document.hidden ? [] : state.shots) {
     const at = thing(victim);
-    if (at) shoot({ group: { position: new THREE.Vector3(x, y, z) }, muzzle, splash, type, fire }, at, offset);
+    if (at) shoot({ group: { position: new THREE.Vector3(x, y, z) }, muzzle, splash, type, fire }, at, offset, [sx, sz]);
   }
 
   showStock();

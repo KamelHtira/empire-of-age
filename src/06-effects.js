@@ -106,27 +106,14 @@ const arrows = [];
 const shots = [];               // arrows fired since the last message to friends
 
 
-function shoot(attacker, victim, offset = 0) {
-  const heavy = Boolean(attacker.splash) || attacker.type === 'culverin';
-  let miss = false;
-  if (!guest && attacker.owner && !heavy && !victim.half && !victim.deer) {             // the host decides; friends only watch
-    const from = attacker.group.position, to = victim.group.position;
-    const dx = to.x - from.x, dz = to.z - from.z, length = Math.hypot(dx, dz) || 1;
-    let along = length;
-    if (Math.random() < BLOCK_CHANCE) {
-      for (const u of units) {
-        if (u === victim || u.water || !isEnemy(attacker, u)) continue;
-        const px = u.group.position.x - from.x, pz = u.group.position.z - from.z;
-        const t = (px * dx + pz * dz) / length;
-        if (t < 1.5 || t >= along - 0.3) continue;
-        if (Math.abs(px * dz - pz * dx) / length < u.radius * 0.9) [victim, along] = [u, t];
-      }
-    }
-    const aim = victim.group.position;
-    const far = Math.hypot(aim.x - from.x, aim.z - from.z) / (attacker.range ?? 10);
-    const chance = Math.min(0.95, Math.max(0.3, (ACCURACY[attacker.type] ?? 0.9) - 0.3 * far - (victim.path?.length ? 0.1 : 0)));
-    miss = Math.random() > chance;
-  }
+// A shot flies to where its target stood when it was loosed, and never turns: whoever walks off is missed
+function shoot(attacker, victim, offset = 0, told) {
+  const splash = Boolean(attacker.splash), heavy = splash || attacker.type === 'culverin';
+  const speed = splash ? 16 : heavy ? 32 : ARROW_SPEED;
+  const homes = Boolean(victim.half || victim.deer);       // a wall stands still, and a hunter's arrow finds its deer
+  const spot = victim.group.position.clone();
+  if (!homes && told) spot.set(told[0], heightAt(told[0], told[1]), told[1]);
+  else if (!homes && !guest) aimShot(attacker, victim, spot, speed, heavy);          // the host decides; friends only watch
   const mesh = heavy ? (attacker.splash ? box(0.4, 0.4, 0.4, 0x15161a) : box(0.2, 0.2, 0.2, 0x15161a))
     : attacker.type === 'discoverer' ? box(0.12, 0.12, 0.3, 0x2a2a2e)
     : attacker.fire ? box(0.18, 0.18, 0.8, 0xff7a1a) : box(0.08, 0.08, 0.7, 0xf5e6b8);
@@ -135,57 +122,95 @@ function shoot(attacker, victim, offset = 0) {
   scene.add(mesh);
   if (!guest && players.some(player => player.conn)) {
     const { x, y, z } = attacker.group.position;
-    shots.push([x, y, z, attacker.muzzle ?? 1, offset, attacker.splash ?? 0, attacker.type ?? '', attacker.fire ? 1 : 0, victim.id]);
+    shots.push([x, y, z, attacker.muzzle ?? 1, offset, attacker.splash ?? 0, attacker.type ?? '', attacker.fire ? 1 : 0, victim.id,
+      Math.round(spot.x * 100) / 100, Math.round(spot.z * 100) / 100]);
   }
-  const spot = victim.group.position.clone();
-  if (miss) {                                              // it flies past, a little to one side and beyond
-    const from = attacker.group.position, dx = spot.x - from.x, dz = spot.z - from.z, length = Math.hypot(dx, dz) || 1;
-    const beyond = 0.5 + Math.random() * 1.5, aside = (Math.random() < 0.5 ? -1 : 1) * (0.8 + Math.random() * 0.9);
-    spot.x += dx / length * beyond - dz / length * aside;
-    spot.z += dz / length * beyond + dx / length * aside;
-  }
-  arrows.push({ mesh, attacker, victim, miss, speed: attacker.splash ? 16 : heavy ? 32 : ARROW_SPEED, spot });
+  arrows.push({ mesh, attacker, victim, speed, spot, homes, from: mesh.position.clone(), flown: 0,
+    arc: ARCING.includes(attacker.type) ? ARC : 0 });
 }
 
-function land(attacker, victim, centre = victim.group.position) {
+// Where to send it. A walker is led: aimed at where its path takes it while the shot is in the air, so only a change
+// of course gets clear. A poor shot comes down a little way off.
+function aimShot(attacker, victim, spot, speed, heavy) {
+  const from = attacker.group.position, here = victim.group.position;
+  if (victim.path?.length) {
+    const pace = (victim.target ? victim.speed : victim.groupSpeed ?? victim.speed) * (victim.slowed > 0 ? 1 - HIT_SLOW : 1);
+    for (let pass = 0; pass < 2; pass++) {                  // twice: the longer flight to the new spot counts too
+      let ahead = pace * Math.hypot(spot.x - from.x, spot.z - from.z) / speed, x = here.x, z = here.z;
+      for (const next of victim.path) {
+        const dx = next.x - x, dz = next.y - z, leg = Math.hypot(dx, dz);
+        if (leg >= ahead) {
+          if (leg) { x += dx / leg * ahead; z += dz / leg * ahead; }
+          break;
+        }
+        x = next.x; z = next.y; ahead -= leg;
+      }
+      spot.set(x, heightAt(x, z), z);
+    }
+  }
+  if (heavy || !attacker.owner) return;
+  const far = Math.hypot(spot.x - from.x, spot.z - from.z) / (attacker.range ?? 10);
+  const chance = Math.min(0.95, Math.max(0.3, (ACCURACY[attacker.type] ?? 0.9) - 0.3 * far));
+  if (Math.random() <= chance) return;
+  const turn = Math.random() * Math.PI * 2, off = 0.5 + Math.random() * (0.5 + far);
+  spot.x += Math.cos(turn) * off;
+  spot.z += Math.sin(turn) * off;
+}
+
+// A shot with a blast hurts whoever is near where it comes down; the rest hurt the one they hit
+function land(attacker, victim, centre = victim.group.position, part = 1) {
   if (guest) return;              // only the host decides what gets hurt
   const caught = o => Math.hypot(o.group.position.x - centre.x, o.group.position.z - centre.z)
     <= (GROUPS.horse.includes(o.type) ? Math.min(HORSE_SPLASH, attacker.splash) : attacker.splash);
   const hit = attacker.splash
-    ? [victim, ...[...bears, ...units.filter(u => isEnemy(attacker, u))]
+    ? [...(victim.half || caught(victim) ? [victim] : []), ...[...bears, ...units.filter(u => isEnemy(attacker, u))]
       .filter(o => o !== victim && caught(o))]
     : [victim];
-  for (const other of hit) if (other.hp > 0 && alive(other)) damage(other, attacker);
+  for (const other of hit) if (other.hp > 0 && alive(other)) damage(other, attacker, part);
+}
+
+// The first body of the side being shot at that the shot touched while moving from one point to the next
+function struckBy(victim, ax, ay, az, bx, by, bz) {
+  const beasts = !victim.owner, side = victim.owner?.team;
+  const dx = bx - ax, dz = bz - az, length = dx * dx + dz * dz || 1;
+  let found = null, first = Infinity;
+  for (const o of beasts ? bears : units) {
+    if (beasts ? o.deer : o.owner.team !== side) continue;
+    const { x, y, z } = o.group.position;
+    const t = Math.min(1, ((x - ax) * dx + (z - az) * dz) / length);
+    // Already passed. Others are cleared if the shot is over their heads; the one it was meant for is not, or
+    // walking straight at a bow would slip under every long shot.
+    if (t <= 0 || (o !== victim && ay + (by - ay) * t - y > ARROW_HEAD + o.radius - BODY_RADIUS)) continue;
+    if (t < first && Math.hypot(x - ax - dx * t, z - az - dz * t) < o.radius + ARROW_GRAZE) [found, first] = [o, t];
+  }
+  return found;
 }
 
 function updateArrows(dt) {
   for (let i = arrows.length - 1; i >= 0; i--) {
-    const { mesh, attacker, victim, speed, spot, miss } = arrows[i];
+    const arrow = arrows[i], { mesh, attacker, victim, speed, spot, from, arc, homes } = arrow;
     const living = victim.hp > 0 && alive(victim);
-    if (living && !miss) spot.copy(victim.group.position);
-    const aimAt = spot.clone().setY(spot.y + 0.8);
-    const step = speed * dt;
-    mesh.lookAt(aimAt);
-    // a shot whose target has died carries on to where it stood, rather than vanishing in mid air
-    if (mesh.position.distanceTo(aimAt) > step) {
-      mesh.position.add(aimAt.sub(mesh.position).setLength(step));
-      continue;
-    }
+    if (living && homes) spot.copy(victim.group.position);
+    const goal = spot.clone().setY(spot.y + 0.8);
+    const far = Math.max(0.01, Math.hypot(goal.x - from.x, goal.z - from.z));
+    const left = far - arrow.flown, was = mesh.position.clone();
+    arrow.flown += speed * dt;
+    const t = Math.min(1, arrow.flown / far), peak = arc * far;
+    mesh.position.lerpVectors(from, goal, t).y += 4 * peak * t * (1 - t);        // up, then down
+    mesh.lookAt(mesh.position.x + goal.x - from.x, mesh.position.y + goal.y - from.y + 4 * peak * (1 - 2 * t),
+      mesh.position.z + goal.z - from.z);
+    // Only the last stretch can hit: before that it is high, or still among the shooter's own
+    const struck = !homes && !attacker.splash && left - speed * dt < ARROW_STRETCH
+      ? struckBy(victim, was.x, was.y, was.z, mesh.position.x, mesh.position.y, mesh.position.z) : null;
+    if (!struck && t < 1) continue;
     scene.remove(mesh);
     arrows.splice(i, 1);
-    if (miss) {
-      puff(spot.x, heightAt(spot.x, spot.z) + 0.2, spot.z, 2, 0x8a7a62);        // it sticks in the ground
-      continue;
-    }
-    if (attacker.splash) blast(spot.x, spot.z, attacker.splash);
-    if (living || attacker.splash) land(attacker, victim, spot);
-    else {                                                                     // the target fell on the way: it hits the ground, or whoever stepped in
-      puff(spot.x, heightAt(spot.x, spot.z) + 0.2, spot.z, attacker.type === 'culverin' ? 4 : 2, 0x8a7a62);
-      if (attacker.type === 'culverin' && !guest) {
-        const near = units.find(u => isEnemy(attacker, u) && u.hp > 0 && Math.hypot(u.group.position.x - spot.x, u.group.position.z - spot.z) < 1);
-        if (near) land(attacker, near, spot);
-      }
-    }
+    if (struck) land(attacker, struck, spot, struck === victim ? 1 : STRAY_DAMAGE);
+    else if (attacker.splash) {
+      blast(spot.x, spot.z, attacker.splash);
+      land(attacker, victim, spot);
+    } else if (homes && living) land(attacker, victim);
+    else puff(spot.x, heightAt(spot.x, spot.z) + 0.2, spot.z, attacker.type === 'culverin' ? 4 : 2, 0x8a7a62);        // it sticks in the ground
   }
 }
 

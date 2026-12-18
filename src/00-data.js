@@ -160,6 +160,7 @@ const MILL_SPOTS = [[-3.8, -3.6], [-2.4, -3.6], [2.4, -3.6], [3.8, -3.6], [-3.8,
 const CARRY = 10;               // how much a villager carries per trip
 const carryOf = v => v.owner.upgrades.has('libCarry') ? CARRY * LIBRARY.carry : CARRY;
 const GATHER_RATE = 0.7;          // resources per second
+const CRATE_RATE = 5, CRATE_LOAD = 3;    // goods sent from home are packed ready: unpacked this much faster, and more carried
 const MELEE_RELOAD = 1.67;       // seconds between a hand weapon's blows (everyone else: ATTACK_COOLDOWN, or their own)
 const STATS = {
   villager: { hp: 30, damage: 2.4, speed: UNIT_SPEED, radius: BODY_RADIUS, range: 6 },   // a small bow; used only when ordered
@@ -258,7 +259,11 @@ const BUILDING_HP = { townCenter: 2400, fortress: 3500, house: 400, mill: 450, b
 const ARROW_SPEED = 22;
 // How steady each shooter's aim is; it drops with distance and against a target on the move
 const ACCURACY = { archer: 0.95, horseArcher: 0.8, musketeer: 0.95, warboat: 0.8 };
-const BLOCK_CHANCE = 0.6;      // an enemy standing in the line of fire often takes the arrow instead
+const ARROW_STRETCH = 3;       // how far from its mark a shot comes low enough to hit somebody
+const ARROW_GRAZE = 0.2;       // and how near to a body it has to pass
+const ARROW_HEAD = 1.4;        // higher than this it goes over a person (bigger bodies stand higher)
+const STRAY_DAMAGE = 0.5;      // what it does to somebody it was not meant for
+const ARCING = ['archer', 'horseArcher'], ARC = 0.25;    // their arrows fly high: this much of the distance
 // A cannon ball hurts everyone near where it lands. Horses are quick to get clear: only those close to the middle are caught.
 const HORSE_SPLASH = 1;         // against the full blast radius of 2.5 for everyone else
 const POST_COST = COSTS.post;

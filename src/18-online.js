@@ -2,7 +2,7 @@
 // ---------- Online ----------
 // The host's browser runs the only real game. It sends everyone the state of the world,
 // and friends send back the same commands a local player gives.
-const NET_VERSION = 47;                          // both sides must run the same copy of the game
+const NET_VERSION = 48;                          // both sides must run the same copy of the game
 const GAME_ID = 'empire-of-age-';
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';      // nothing that looks like something else
 const SEND_EVERY = 1 / 15;
@@ -551,9 +551,9 @@ function applyState(state) {
     Object.assign(bear, { hp, swings, target: thing(target), net: { x, y: 0, z, rot }, path: moving ? [new THREE.Vector2(x, z)] : [] });
   }
 
-  for (const [x, y, z, muzzle, offset, splash, type, fire, victim] of document.hidden ? [] : state.shots) {
+  for (const [x, y, z, muzzle, offset, splash, type, fire, victim, sx, sz] of document.hidden ? [] : state.shots) {
     const at = thing(victim);
-    if (at) shoot({ group: { position: new THREE.Vector3(x, y, z) }, muzzle, splash, type, fire }, at, offset);
+    if (at) shoot({ group: { position: new THREE.Vector3(x, y, z) }, muzzle, splash, type, fire }, at, offset, [sx, sz]);
   }
 
   showStock();
