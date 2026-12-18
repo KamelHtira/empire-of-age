@@ -10,7 +10,7 @@ const BUILDING_NOTES = { fortress: 'Shoots bears; people can shelter inside', lu
   huntingLodge: 'Hunters drop meat here: +25% food', library: 'Research that helps everyone',
   healer: 'Heals units nearby', lighthouse: 'Sees far; twice the area from a hill' };
 const TITLES = { giant: 'War giant', discoverer: 'Discoverer', culverin: 'Long cannon', ram: 'Battering ram', villager: 'Villager', soldier: 'Soldier', archer: 'Archer', boat: 'Fishing boat', warboat: 'War boat',
-  horseman: 'Horseman', horseArcher: 'Horse archer', cannon: 'Cannon', knight: 'Knight', musketeer: 'Musketeer', scout: 'Scout', bear: 'Bear' };
+  horseman: 'Horseman', horseArcher: 'Horse archer', cannon: 'Cannon', knight: 'Knight', musketeer: 'Musketeer', scout: 'Scout', bear: 'Bear', halberdier: 'Halberdier' };
 
 function activity(v) {
   if (v.shift > 0) return v.hitched ? 'Hitching the horses' : 'Setting up to fire';
@@ -384,7 +384,7 @@ function updateStatus() {
   const total = type => everyone().filter(u => u.owner === me && u.type === type).length;
   const done = type => buildings.filter(b => b.owner === me && b.type === type && b.progress >= 1).length;
   document.getElementById('status').textContent =
-    `Selected: ${count} \u00b7 Population: ${popUsed()}/${popCap()} \u00b7 Villagers: ${total('villager')} \u00b7 Soldiers: ${total('soldier')} \u00b7 Archers: ${total('archer') + total('musketeer')} \u00b7 Cavalry: ${total('horseman') + total('horseArcher') + total('knight')} \u00b7 Siege: ${total('cannon') + total('culverin') + total('ram')} \u00b7 Boats: ${total('boat') + total('warboat')} \u00b7 ` +
+    `Selected: ${count} \u00b7 Population: ${popUsed()}/${popCap()} \u00b7 Villagers: ${total('villager')} \u00b7 Soldiers: ${total('soldier') + total('halberdier')} \u00b7 Archers: ${total('archer') + total('musketeer')} \u00b7 Cavalry: ${total('horseman') + total('horseArcher') + total('knight')} \u00b7 Siege: ${total('cannon') + total('culverin') + total('ram')} \u00b7 Boats: ${total('boat') + total('warboat')} \u00b7 ` +
     `Houses: ${done('house')} \u00b7 Mills: ${done('mill')} \u00b7 Barracks: ${done('barracks')} \u00b7 Bears: ${bears.filter(b => !b.guard && !b.deer).length}`;
 
   for (const button of menu.children) {
@@ -928,7 +928,7 @@ function addMenuPictures() {
   const createUnit = { villager: createVillager, soldier: createSoldier, archer: createArcher, boat: createBoat,
     scout: createScout, horseman: createHorseman, horseArcher: createHorseArcher, cannon: createCannon, warboat: createWarBoat,
     culverin: createCulverin, ram: createRam, knight: createKnight, musketeer: createMusketeer, giant: createGiant,
-    discoverer: createDiscoverer };
+    discoverer: createDiscoverer, halberdier: createHalberdier };
   const unit = (type, upgrade) => {
     const model = createUnit[type](0, 0);
     units.splice(units.indexOf(model), 1);

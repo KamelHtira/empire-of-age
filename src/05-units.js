@@ -198,6 +198,7 @@ function createSoldier(x, z) {
   // Same movement and selection as a villager, with its own look
   const soldier = createVillager(x, z);
   Object.assign(soldier, STATS.soldier, { type: 'soldier', maxHp: STATS.soldier.hp });
+  delete soldier.range;                                       // the villager's bow does not come with the job
   const { group, arms, hat } = soldier.rig;
   group.remove(...hat);
   part(group, 0.44, 0.18, 0.44, 0x9aa0a8, 0, 1.52, 0);                    // helmet
@@ -510,29 +511,42 @@ function poseGiant(v, dt) {
   poseGiantModel(v.giant, v.clock, v.stride ?? 0, v.pace ?? 0, v.slam ?? null, false);
 }
 
-// The one sleeping on the map, if he is still there
-const sleeper = () => sites.find(s => s.kind === 'giant' && !s.done);
-const wakerFor = (player, list) => {
-  const site = sleeper();
-  return site && list.find(u => u.type === 'discoverer' && u.owner === player &&
-    Math.hypot(u.group.position.x - site.x, u.group.position.z - site.z) <= SITE_REACH + 1.5);
-};
-// Far from every town, on open level ground
+// The sleeping giant this player's Discoverer is standing by, if any
+const wakerFor = (player, list) => sites.find(site => site.kind === 'giant' && !site.done &&
+  list.some(u => u.type === 'discoverer' && u.owner === player &&
+    Math.hypot(u.group.position.x - site.x, u.group.position.z - site.z) <= SITE_REACH + 1.5));
+
+// One for every town spot, each the same walk from its own town and nearer to it than to any other, on open level
+// ground. The ones by spots nobody takes are cleared away when the game starts (trimGiants).
 function placeGiant() {
-  let best = null, far = 0;
   const half = HEART / 2 - 8;
-  for (let tries = 0; tries < 600; tries++) {
-    const x = (Math.random() * 2 - 1) * half, z = (Math.random() * 2 - 1) * half;
-    const away = Math.min(...STARTS.map(start => Math.hypot(start.x - x, start.z - z)));
-    if (away <= far || !level(x, z, 3) || heightAt(x, z) > 0.3 || !dry(x, z, 2) || Math.abs(roadGap(x, z)) < 5 ||
-      sites.some(s => Math.hypot(s.x - x, s.z - z) < 10)) continue;
-    [best, far] = [[x, z], away];
+  const gap = Math.min(...STARTS.flatMap((a, i) => STARTS.slice(i + 1).map(b => Math.hypot(a.x - b.x, a.z - b.z))));
+  const walk = Math.min(55, gap * 0.6);
+  for (const town of STARTS) {
+    let best = null, off = Infinity;
+    for (let tries = 0; tries < 900; tries++) {
+      const turn = Math.random() * Math.PI * 2, out = walk + (Math.random() - 0.5) * 24;
+      const x = town.x + Math.sin(turn) * out, z = town.z + Math.cos(turn) * out;
+      if (Math.abs(x) > half || Math.abs(z) > half || !level(x, z, 3) || heightAt(x, z) > 0.3 || !dry(x, z, 2) ||
+        Math.abs(roadGap(x, z)) < 5 || sites.some(s => Math.hypot(s.x - x, s.z - z) < 10)) continue;
+      const theirs = STARTS.some(s => s !== town && Math.hypot(s.x - x, s.z - z) <= Math.hypot(town.x - x, town.z - z));
+      const miss = Math.abs(out - walk) + (theirs ? 1000 : 0);      // by a rival's side only if there is nowhere else
+      if (miss < off) [best, off] = [[x, z], miss];
+    }
+    if (!best) continue;
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      if (Math.hypot(nodes[i].x - best[0], nodes[i].z - best[1]) < 4.5) scene.remove(...(treeGrid = null, navGrids = {}, nodes).splice(i, 1).map(n => n.group));
+    }
+    createSite('giant', ...best).town = town;
   }
-  if (!best) return;
-  for (let i = nodes.length - 1; i >= 0; i--) {
-    if (Math.hypot(nodes[i].x - best[0], nodes[i].z - best[1]) < 4.5) scene.remove(...(treeGrid = null, navGrids = {}, nodes).splice(i, 1).map(n => n.group));
+}
+
+// As many giants as there are players
+function trimGiants(taken) {
+  for (let i = sites.length - 1; i >= 0; i--) {
+    const site = sites[i];
+    if (site.kind === 'giant' && site.town && !taken.includes(site.town)) scene.remove(...sites.splice(i, 1).flatMap(s => [s.group, s.bar]));
   }
-  createSite('giant', ...best);
 }
 
 // ---------- Fishing ----------
@@ -712,6 +726,32 @@ function createKnight(x, z) {
   const shield = part(arms[0], 0.1, 0.62, 0.48, steel, -0.13, -0.24, 0.06);
   unit.gear = { lance, shaft, tip, shield };
   unit.healthBar.position.y += 0.3;
+  belongTo(unit);
+  return unit;
+}
+
+// A crested helmet, striped sleeves and an axe on a long spike: the man to put in front of horses
+function createHalberdier(x, z) {
+  const unit = createVillager(x, z);
+  Object.assign(unit, STATS.halberdier, { type: 'halberdier', maxHp: STATS.halberdier.hp });
+  delete unit.range;                                          // the villager's bow does not come with the job
+  const { group, arms, hat } = unit.rig;
+  group.remove(...hat);
+  part(group, 0.44, 0.16, 0.44, 0x9aa0a8, 0, 1.53, 0);
+  part(group, 0.56, 0.05, 0.62, 0x9aa0a8, 0, 1.47, 0);
+  part(group, 0.07, 0.18, 0.5, 0xd8dde3, 0, 1.69, 0);                     // comb
+  part(group, 0.1, 0.14, 0.2, 0xd23b3b, 0, 1.8, -0.2);                    // feather
+  for (const arm of arms) for (const y of [-0.05, -0.22]) part(arm, 0.2, 0.07, 0.24, 0xe9c34a, 0, y, 0);
+  part(group, 0.5, 0.34, 0.44, 0x5b6068, 0, 0.9, 0);                      // cuirass
+  part(group, 0.56, 0.14, 0.42, 0xe9c34a, 0, 0.66, 0);
+  const spear = joint(arms[1], 0.04, -0.45, 0.1);
+  part(spear, 0.08, 2.4, 0.08, WOOD, 0, 0.55, 0);
+  part(spear, 0.07, 0.5, 0.05, 0xd8dde3, 0, 2.0, 0);                      // spike
+  part(spear, 0.05, 0.34, 0.26, 0xd8dde3, 0, 1.6, 0.17);                  // axe blade
+  part(spear, 0.05, 0.2, 0.12, 0xd8dde3, 0, 1.6, 0.34);
+  part(spear, 0.05, 0.08, 0.2, 0x9aa0a8, 0, 1.62, -0.14);                 // hook
+  unit.gear = { spear };
+  unit.healthBar.position.y = 2.6;
   belongTo(unit);
   return unit;
 }

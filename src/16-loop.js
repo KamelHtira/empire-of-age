@@ -93,10 +93,12 @@ function damage(victim, attacker) {
   if (victim.half) return damageBuilding(victim, (attacker.siege ?? attacker.damage * (BUILDING_BITE[attacker.type] ?? 0.25)) * downhill);
   const hit = attacker.damage * downhill * matchup(attacker.type, victim.type);
   victim.hp -= Math.max(0.3, hit - armorOf(victim.type, attackKind(attacker.type)));
+  if (victim.type !== 'bear') victim.slowed = HIT_SLOW_TIME;     // people and their machines; not bears or guardians
   if (!attacker.half && attacker.group) {                // a shove away from whatever hit it; a kill sends it flying
     const here = victim.group.position, there = attacker.group.position;
     const away = Math.hypot(here.x - there.x, here.z - there.z) || 1;
-    const shove = attacker.type === 'cannon' ? (victim.hp <= 0 ? 0.6 : 0.45) / (victim.radius > 0.7 ? 2 : 1) : 0;   // only the cannon knocks people back
+    const heavy = attacker.type === 'cannon' || attacker.type === 'giant';   // only these knock people back
+    const shove = heavy ? (victim.hp <= 0 ? 0.6 : 0.45) / (victim.radius > 0.7 ? 2 : 1) : 0;
     here.x += (here.x - there.x) / away * shove;
     here.z += (here.z - there.z) / away * shove;
   }
@@ -107,7 +109,7 @@ function damage(victim, attacker) {
   }
   const provoked = victim.type === 'bear' ? !attacker.half && (!victim.guard || inLeash(victim, attacker))
     : !attacker.half && (attacker.type === 'bear' || isEnemy(victim, attacker)) &&
-      victim.damage && !victim.path.length && !victim.job;
+      victim.damage && victim.type !== 'villager' && !victim.path.length && !victim.job;       // villagers fight only when told to
   if (!victim.target && provoked) {
     victim.target = attacker;
     victim.auto = true;
@@ -383,6 +385,7 @@ function updateCombat(dt) {
   for (const v of [...units, ...bears]) {
     v.cooldown = Math.max(0, v.cooldown - dt);
     if (v.lock > 0) v.lock -= dt;
+    if (v.slowed > 0) v.slowed -= dt;
     v.fighting = false;
     if (v.windup > 0 && (v.windup -= dt) <= 0) strike(v);
     if (!v.target || v.hp <= 0 || !alive(v)) continue;
@@ -454,6 +457,61 @@ function goAround(v, nx, nz, overlap) {
   pos.x -= nz * way * overlap; pos.z += nx * way * overlap;
 }
 
+// Bodies are sorted into squares of ground, so each is compared only with those close by
+const CROWD_SQUARE = 2;
+function bumpCrowd(movers, dt) {
+  const squares = new Map(), at = v => Math.floor(v / CROWD_SQUARE);
+  let widest = 0;
+  movers.forEach((m, i) => {
+    const { x, z } = m.group.position, key = at(x) * 65536 + at(z);
+    const square = squares.get(key);
+    if (square) square.push(i);
+    else squares.set(key, [i]);
+    if (m.radius > widest) widest = m.radius;
+  });
+  for (let i = 0; i < movers.length; i++) {
+    const { x, z } = movers[i].group.position;
+    const reach = (movers[i].radius + widest) * 0.88 + 0.5;            // with room for the pushes made on the way through
+    for (let u = at(x - reach); u <= at(x + reach); u++) {
+      for (let v = at(z - reach); v <= at(z + reach); v++) {
+        for (const j of squares.get(u * 65536 + v) ?? []) if (j > i) bump(movers[i], movers[j], dt);
+      }
+    }
+  }
+}
+
+// Two bodies that overlap make room for each other
+const firm = m => m.fighting || (m.working && !m.path.length);
+function bump(first, second, dt) {
+  const a = first.group.position, b = second.group.position;
+  const dx = b.x - a.x, dz = b.z - a.z;
+  const d = Math.hypot(dx, dz);
+  const overlap = (first.radius + second.radius) * 0.88 - d;       // a little overlap is fine, as in a crowd
+  if (overlap <= 0) return;
+  if (first.farm && first.farm === second.farm) return;
+  const nx = d ? dx / d : 1, nz = d ? dz / d : 0;
+  if (firm(first) === firm(second)) {
+    const deep = d < (first.radius + second.radius) * 0.55;                        // nobody stands inside somebody else
+    const total = overlap * (deep ? 2 : first.fighting ? Math.min(1, dt * 1.5) : Math.min(1, dt * 12));      // otherwise a nudge, not a shove
+    const light = first.radius ** 2, heavy = second.radius ** 2;
+    const ga = total * heavy / (light + heavy), gb = total * light / (light + heavy);     // a gun gives way less than a person
+    a.x -= nx * ga; a.z -= nz * ga;
+    b.x += nx * gb; b.z += nz * gb;
+    if (first.path.length && second.path.length && Math.cos(first.group.rotation.y - second.group.rotation.y) < 0) {
+      a.x -= nz * ga; a.z += nx * ga;
+      b.x += nz * gb; b.z -= nx * gb;
+    }
+    for (const [who, at, push, sign] of [[first, a, ga, 1], [second, b, gb, -1]]) {      // people slide round a gun instead of pressing on it
+      const other = who === first ? second : first;
+      const next = who.path[0];
+      if (!next || other.radius < who.radius * 1.4) continue;
+      const way = Math.sign(-nz * sign * (next.x - at.x) + nx * sign * (next.y - at.z)) || 1;
+      at.x -= nz * sign * way * push * 1.5; at.z += nx * sign * way * push * 1.5;
+    }
+  } else if (firm(first)) goAround(second, nx, nz, overlap);
+  else goAround(first, -nx, -nz, overlap);
+}
+
 function updateVillagers(dt) {
   const movers = [...units, ...bears];
   for (const v of movers) {
@@ -466,7 +524,7 @@ function updateVillagers(dt) {
     // Bears stroll until something angers them
     const step = (v.deer ? (v.fleeing ? v.speed : DEER_WALK) : v.type === 'bear' && !v.guard && !v.target ? 1.5
       : isGun(v) ? (v.hitched ? Math.min(v.speed * GUN_HITCHED, (!v.target && v.groupSpeed) || Infinity) : v.speed * GUN_PUSH)
-      : v.target ? v.speed : v.groupSpeed ?? v.speed) * dt;
+      : v.target ? v.speed : v.groupSpeed ?? v.speed) * (v.slowed > 0 ? 1 - HIT_SLOW : 1) * dt;
 
     // Corners only need to be passed nearby, so a group does not fight over one point
     const passedCorner = v.path.length > 1 && dist < UNIT_RADIUS * 2.5 &&
@@ -494,39 +552,7 @@ function updateVillagers(dt) {
   }
 
   // Keep bodies from standing inside each other or a building
-  for (let i = 0; i < movers.length; i++) {
-    for (let j = i + 1; j < movers.length; j++) {
-      const a = movers[i].group.position, b = movers[j].group.position;
-      const dx = b.x - a.x, dz = b.z - a.z;
-      const d = Math.hypot(dx, dz);
-      const overlap = (movers[i].radius + movers[j].radius) * 0.88 - d;       // a little overlap is fine, as in a crowd
-      if (overlap <= 0) continue;
-      if (movers[i].farm && movers[i].farm === movers[j].farm) continue;
-      const nx = d ? dx / d : 1, nz = d ? dz / d : 0;
-      const first = movers[i], second = movers[j];
-      const firm = m => m.fighting || (m.working && !m.path.length);
-      if (firm(first) === firm(second)) {
-        const deep = d < (first.radius + second.radius) * 0.55;                        // nobody stands inside somebody else
-        const total = overlap * (deep ? 2 : first.fighting ? Math.min(1, dt * 1.5) : Math.min(1, dt * 12));      // otherwise a nudge, not a shove
-        const light = first.radius ** 2, heavy = second.radius ** 2;
-        const ga = total * heavy / (light + heavy), gb = total * light / (light + heavy);     // a gun gives way less than a person
-        a.x -= nx * ga; a.z -= nz * ga;
-        b.x += nx * gb; b.z += nz * gb;
-        if (first.path.length && second.path.length && Math.cos(first.group.rotation.y - second.group.rotation.y) < 0) {
-          a.x -= nz * ga; a.z += nx * ga;
-          b.x += nz * gb; b.z -= nx * gb;
-        }
-        for (const [who, at, push, sign] of [[first, a, ga, 1], [second, b, gb, -1]]) {      // people slide round a gun instead of pressing on it
-          const other = who === first ? second : first;
-          const next = who.path[0];
-          if (!next || other.radius < who.radius * 1.4) continue;
-          const way = Math.sign(-nz * sign * (next.x - at.x) + nx * sign * (next.y - at.z)) || 1;
-          at.x -= nz * sign * way * push * 1.5; at.z += nx * sign * way * push * 1.5;
-        }
-      } else if (firm(first)) goAround(second, nx, nz, overlap);
-      else goAround(first, -nx, -nz, overlap);
-    }
-  }
+  bumpCrowd(movers, dt);
   for (const v of movers) {
     const point = new THREE.Vector2(v.group.position.x, v.group.position.z);
     const p = v.water ? toWater(point) : pushOut(point, 0, sideOf(v));
@@ -697,8 +723,10 @@ function validateWorld() {
     const sizes = new Map();
     for (let i = 0; i < grid.areas.length; i++) if (grid.areas[i]) sizes.set(grid.areas[i], (sizes.get(grid.areas[i]) ?? 0) + 1);
     main = [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? main;
-    const targets = [...STARTS, ...nodes.filter(n => n.kind !== 'wood' && !n.fish), ...sites.filter(s => s.kind !== 'relic')];
-    const lost = targets.filter(t => !mainAt(t.x, t.z, t.side ? 6 : 3));
+    // villagers must be able to walk out from where they appear, below the town center
+    const doors = STARTS.map(s => ({ x: Math.round(s.x), z: Math.round(s.z + TC_SIZE / 2 + 4), reach: 1 }));
+    const targets = [...STARTS, ...doors, ...nodes.filter(n => n.kind !== 'wood' && !n.fish), ...sites.filter(s => s.kind !== 'relic')];
+    const lost = targets.filter(t => !mainAt(t.x, t.z, t.reach ?? (t.side ? 6 : 3)));
     if (!lost.length) return report;
     report.cut += lost.length;
     let carved = false;
@@ -832,6 +860,7 @@ async function startGame(setup) {
       for (let g = 0; g < 5; g++) spawn(g < 3 ? 'soldier' : 'archer', ...nearStart(start, -5 + g * 2.2, -16), player);
     }
   });
+  trimGiants([...starts.values()]);
   startCarts();
   started = true;
   fogged = setup.fog;

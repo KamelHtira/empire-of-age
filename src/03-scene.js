@@ -42,12 +42,6 @@ let shownDistance = 30;           // further off than that while a mountain is i
 // "Lower graphics" is for slower computers, and only changes this screen
 const LOW_GRAPHICS = 'empireLowGraphics';
 let lowGraphics = (() => { try { return localStorage.getItem(LOW_GRAPHICS) === '1'; } catch { return false; } })();
-// Glasses: only a square in the middle of the screen is drawn in full (see drawThroughGlasses)
-const GLASSES = 'empireGlasses', GLASSES_SIZE = 0.5;            // the square's side, as a share of the screen's height
-// 0: off. 1: rough land and blocks round the square. 2: black round it
-const GLASSES_NAMES = ['off', 'on', 'black'];
-let glasses = (() => { try { return Number(localStorage.getItem(GLASSES)) % 3 || 0; } catch { return 0; } })();
-const middle = new THREE.Frustum();                             // what the camera sees through the square
 const pixelRatio = () => lowGraphics ? Math.min(devicePixelRatio, 1) * 0.75 : Math.min(devicePixelRatio, 2);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);

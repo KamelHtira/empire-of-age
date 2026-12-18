@@ -188,8 +188,8 @@ function updateGathering(dt) {
       node.group.scale.setScalar(0.5 + 0.5 * node.left / node.max);
       if (node.left <= 0) {
         scene.remove(node.group);
-        (treeGrid = null, navGrids = {}, nodes).splice(nodes.indexOf(node), 1);
-        if (node.kind === 'wood') navGrids = {};                        // a gap in the forest
+        nodes.splice(nodes.indexOf(node), 1);
+        if (node.kind === 'wood') treeFelled(node);                     // a gap in the forest; other piles block nothing
       }
     } else if (!v.path.length && performance.now() < (v.retryAt ?? 0)) {
       continue;
@@ -208,7 +208,7 @@ function updateTools(dt) {
     // Walking with something: the load shows in place of the tool
     const carried = !v.working && !v.hammering && !v.farm && v.cargo.amount > 0 ? v.cargo.kind : null;
     const held = v.gather?.kind === 'metal' ? 'gold' : v.gather?.kind;          // metal is dug with the same pick
-    const hunting = v.type === 'villager' && Boolean(v.target?.deer);
+    const hunting = v.type === 'villager' && Boolean(v.target);          // the bow comes out for any shooting
     if (hunting) huntBow(v).visible = true;
     else if (v.huntBow) v.huntBow.visible = false;
     const kind = hunting ? null : v.hammering ? 'hammer' : v.farm && v.working ? 'farm' : carried ? (carried === 'food' ? 'food' : null) : held;
@@ -304,7 +304,50 @@ function fall(v) {
   }
   scene.add(v.group);
   playSound('death', v.group.position.x, v.group.position.z);
-  corpses.push({ v, age: 0, y: v.group.position.y });
+  corpses.push({ v, age: 0, y: v.group.position.y, shape: inOnePiece(v.group) });
+}
+
+// A body falls, lies and sinks without moving a limb, so its shapes are joined into one to draw
+function inOnePiece(group) {
+  group.updateWorldMatrix(true, true);
+  const inverse = new THREE.Matrix4().copy(group.matrixWorld).invert(), pieces = [];
+  group.traverseVisible(o => {
+    if (o.isMesh && !o.isInstancedMesh && o.material.isMeshLambertMaterial && !o.material.map) pieces.push(o);
+  });
+  if (pieces.length < 2) return null;
+  const corners = g => (g.index ?? g.attributes.position).count;
+  const total = pieces.reduce((sum, piece) => sum + corners(piece.geometry), 0);
+  const position = new Float32Array(total * 3), normal = new Float32Array(total * 3), color = new Float32Array(total * 3);
+  // copied number by number: a death must not cost a frame
+  const place = new THREE.Matrix4(), turn = new THREE.Matrix3();
+  let at = 0;
+  for (const { geometry, material, matrixWorld } of pieces) {
+    const e = place.multiplyMatrices(inverse, matrixWorld).elements, f = turn.getNormalMatrix(place).elements;
+    const order = geometry.index?.array, from = geometry.attributes.position.array, facing = geometry.attributes.normal.array;
+    const own = material.vertexColors ? geometry.attributes.color.array : null, { r, g, b } = material.color;
+    for (let k = 0, n = corners(geometry); k < n; k++, at += 3) {
+      const i = (order ? order[k] : k) * 3, x = from[i], y = from[i + 1], z = from[i + 2];
+      position[at] = e[0] * x + e[4] * y + e[8] * z + e[12];
+      position[at + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+      position[at + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+      const u = facing[i], v = facing[i + 1], w = facing[i + 2];
+      normal[at] = f[0] * u + f[3] * v + f[6] * w;
+      normal[at + 1] = f[1] * u + f[4] * v + f[7] * w;
+      normal[at + 2] = f[2] * u + f[5] * v + f[8] * w;
+      color[at] = r * (own ? own[i] : 1);
+      color[at + 1] = g * (own ? own[i + 1] : 1);
+      color[at + 2] = b * (own ? own[i + 2] : 1);
+    }
+  }
+  const shape = new THREE.BufferGeometry();
+  shape.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  shape.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  shape.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  const body = new THREE.Mesh(shape, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  body.castShadow = body.receiveShadow = true;
+  for (const piece of pieces) piece.removeFromParent();
+  group.add(body);
+  return body;
 }
 
 function updateCorpses(dt) {
@@ -321,6 +364,8 @@ function updateCorpses(dt) {
     });
     if (gone >= 1) {
       scene.remove(group);
+      corpse.shape?.geometry.dispose();
+      corpse.shape?.material.dispose();
       corpses.splice(i, 1);
     }
   }
@@ -441,8 +486,7 @@ const onScreen = pos => {
 };
 
 function updateAnimations(dt) {
-  if (glasses) view.copy(middle);
-  else if (lowGraphics) view.setFromProjectionMatrix(viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  if (lowGraphics) view.setFromProjectionMatrix(viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
   updateCorpses(dt);
   updateCrowd(dt);
   updateGunTeams();
@@ -470,7 +514,7 @@ function updateAnimations(dt) {
     if (walking) v.stride = (v.stride ?? 0) + moved * (v.giant ? 1.1 : v.mount ? 1.7 : 2.8);
     v.pace = (v.pace ?? 0) + ((walking ? 1 : 0) - (v.pace ?? 0)) * Math.min(1, dt * 10);
     const swing = Math.sin(v.stride ?? 0) * v.pace;
-    if ((lowGraphics || glasses) && !onScreen(pos)) continue;
+    if (lowGraphics && !onScreen(pos)) continue;
 
     if (v.rig) posePerson(v, swing);
     else if (v.mount) poseHorse(v, dt);

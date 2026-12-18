@@ -268,7 +268,8 @@ function updateInstances() {
 function spawn(type, x, z, player) {
   const create = { villager: createVillager, soldier: createSoldier, archer: createArcher, discoverer: createDiscoverer, boat: createBoat,
     warboat: createWarBoat, scout: createScout, horseman: createHorseman, horseArcher: createHorseArcher, cannon: createCannon,
-    culverin: createCulverin, ram: createRam, knight: createKnight, musketeer: createMusketeer, giant: createGiant }[type];
+    culverin: createCulverin, ram: createRam, knight: createKnight, musketeer: createMusketeer, giant: createGiant,
+    halberdier: createHalberdier }[type];
   const unit = own(create(x, z), player);
   player.upgrades.forEach(key => strengthen(unit, key));
   return unit;

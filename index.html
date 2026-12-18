@@ -12,8 +12,6 @@
     background: rgba(0, 0, 0, .65); color: #fff; font-size: 13px; line-height: 1.6;
     border-radius: 6px; pointer-events: none;
   }
-  #glassesButton { position: fixed; right: 10px; top: calc(190px + min(220px, 30vw)); padding: 5px 10px; font: inherit; font-size: 12px; color: #fff4df; background: #5d3819; border: 2px solid #35200d; border-radius: 6px; cursor: pointer; }
-  #glassesFrame { position: fixed; left: 50%; top: 50%; width: 50vh; height: 50vh; transform: translate(-50%, -50%); border: 2px solid rgba(255, 244, 223, .45); border-radius: 4px; pointer-events: none; }
   #graphicsButton { position: fixed; right: 10px; top: calc(156px + min(220px, 30vw)); padding: 5px 10px; font: inherit; font-size: 12px; color: #fff4df; background: #5d3819; border: 2px solid #35200d; border-radius: 6px; cursor: pointer; }
   #minimap {
     position: fixed; right: 10px; top: 140px; width: min(220px, 30vw); height: min(220px, 30vw);
@@ -118,7 +116,7 @@
   #designs button { width: 92px; }
   #designs img { display: block; width: 72px; height: 54px; margin: 0 auto; }
   #designs button.active, #gallery button.active { border-color: #7CFC00; box-shadow: 0 0 0 2px #7CFC00; }
-  body.gallery :is(#resources, #menu, #hud, #stats, #tabs, #minimap, #bell, #graphicsButton, #glassesButton, #glassesFrame) { display: none !important; }
+  body.gallery :is(#resources, #menu, #hud, #stats, #tabs, #minimap, #bell, #graphicsButton) { display: none !important; }
   #gallery .top { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
   #gallery .top span { display: contents; }
   #galleryLights { flex-basis: 100%; display: flex; gap: 6px; align-items: center; color: #fff4df; font: 600 12px system-ui, sans-serif; text-shadow: 0 1px 2px #000; }
@@ -134,7 +132,7 @@
   #gallery .card[hidden], #gallery[hidden] { display: none; }
   #gallery .card h3 { margin: 0 0 2px; }
   #gallery .card p { margin: 0 0 8px; font-size: 13px; }
-  body.lab :is(#resources, #menu, #hud, #tabs, #minimap, #bell, #graphicsButton, #glassesButton, #glassesFrame) { display: none !important; }
+  body.lab :is(#resources, #menu, #hud, #tabs, #minimap, #bell, #graphicsButton) { display: none !important; }
   #lab {
     position: fixed; top: 10px; right: 10px; width: 336px; max-height: calc(100vh - 20px); overflow: auto; padding: 10px 12px;
     background: rgba(40, 22, 8, .94); color: #fff4df; border: 3px solid #a8743f; border-radius: 10px;
@@ -225,8 +223,6 @@
 </div>
 <button id="bell">Alarm bell (Enter)</button>
 <button id="graphicsButton" title="Lower graphics for slower computers">Graphics: high</button>
-<button id="glassesButton" title="Draw only the middle of the screen in full">Glasses: off</button>
-<div id="glassesFrame" hidden></div>
 <div id="message" hidden></div>
 <div id="stats" hidden></div>
 <canvas id="minimap" width="320" height="320" hidden title="Left click: look there. Right click: send selected units"></canvas>
@@ -369,6 +365,7 @@
   <button data-train="villager">Villager (V)</button>
   <button data-train="scout">Scout (C)</button>
   <button data-train="soldier">Soldier (T)</button>
+  <button data-train="halberdier">Halberdier</button>
   <button data-train="archer">Archer (R)</button>
   <button data-train="musketeer">Musketeer (C)</button>
   <button data-train="horseman">Horseman (Z)</button>
@@ -398,11 +395,11 @@ const UNIT_RADIUS = 0.45;      // paths keep this much clear of walls and water
 const BODY_RADIUS = 0.25;      // how much room a person takes up among other people: about as deep as the body
 const TC_SIZE = 9;             // town center footprint
 const GATE_MAX = 3;            // widest gate, in wall blocks
-const FOOT = ['villager', 'soldier', 'archer', 'musketeer', 'discoverer'];
+const FOOT = ['villager', 'soldier', 'halberdier', 'archer', 'musketeer', 'discoverer'];
 const HERO_RETURN = 60;         // seconds before a fallen Discoverer is back
 const BEAR_COUNT = 12;
 const POP_COST = { giant: 10, discoverer: 0, boat: 1, warboat: 2, horseman: 2, horseArcher: 2, knight: 4, cannon: 5, culverin: 5, ram: 3 };
-const TRAINS = { dock: ['boat', 'warboat'], townCenter: ['villager', 'scout'], barracks: ['soldier', 'archer', 'musketeer'],
+const TRAINS = { dock: ['boat', 'warboat'], townCenter: ['villager', 'scout'], barracks: ['soldier', 'halberdier', 'archer', 'musketeer'],
   stable: ['horseman', 'horseArcher', 'knight'], workshop: ['cannon', 'culverin', 'ram'] };
 // Things a building does at once, without training anything
 // Blacksmith upgrades, one unit type each. 'damage' and 'hp' grow by UPGRADE.
@@ -458,7 +455,7 @@ const HEAL_RATE = 4;            // health per second
 const BRIDGE_WIDTH = 4;         // two rows of river blocks
 const UNIT_NAMES = { villager: 'Villager (V)', soldier: 'Soldier (T)', archer: 'Archer (R)', boat: 'Fishing boat (G)', warboat: 'War boat (T)',
   horseman: 'Horseman (Z)', horseArcher: 'Horse archer (X)', cannon: 'Cannon (C)',
-  culverin: 'Long cannon (Z)', ram: 'Battering ram (X)', musketeer: 'Musketeer (C)', knight: 'Knight (C)', scout: 'Scout (C)' };
+  culverin: 'Long cannon (Z)', ram: 'Battering ram (X)', musketeer: 'Musketeer (C)', knight: 'Knight (C)', scout: 'Scout (C)', halberdier: 'Halberdier' };
 const START_STOCK = { gold: 100, food: 200, wood: 100, metal: 100, xp: 0 };
 const SHIPMENTS = {
   // Paid in xp: a crate of goods arrives at the town center, and villagers unpack it like any other resource
@@ -507,6 +504,7 @@ const COSTS = {
   warboat: { wood: 100, gold: 50 },
   villager: { food: 100 },
   soldier: { food: 100, gold: 60 },
+  halberdier: { food: 60, wood: 40 },                       // cheap, and death to horses
   archer: { wood: 60, gold: 60 },
   horseman: { food: 110, gold: 110 },
   horseArcher: { food: 50, wood: 50, gold: 90 },
@@ -524,7 +522,7 @@ const AGES = [
 ];
 // Anything not listed is there from the start
 const AGE_OF = {
-  cottonFarm: 2, cottonGin: 3, barracks: 2, market: 2, bridge: 2, tower: 2, lighthouse: 2, soldier: 2, archer: 2,
+  cottonFarm: 2, cottonGin: 3, barracks: 2, market: 2, bridge: 2, tower: 2, lighthouse: 2, soldier: 2, halberdier: 2, archer: 2,
   stable: 3, blacksmith: 3, healer: 3, horseman: 3, horseArcher: 3, stoneWall: 3, warboat: 2,
   boatTwin: 4, boatSails: 4, towerFire: 4, millSails: 4,
   fortress: 3, fortressKeep: 3, fortressGuns: 4, culverin: 4, ram: 4, culverinWeapon: 4, ramWeapon: 4,
@@ -547,27 +545,29 @@ const MILL_SPOTS = [[-3.8, -3.6], [-2.4, -3.6], [2.4, -3.6], [3.8, -3.6], [-3.8,
 const CARRY = 10;               // how much a villager carries per trip
 const carryOf = v => v.owner.upgrades.has('libCarry') ? CARRY * LIBRARY.carry : CARRY;
 const GATHER_RATE = 0.7;          // resources per second
+const MELEE_RELOAD = 1.67;       // seconds between a hand weapon's blows (everyone else: ATTACK_COOLDOWN, or their own)
 const STATS = {
-  villager: { hp: 40, damage: 0.5, speed: UNIT_SPEED, radius: BODY_RADIUS },
-  soldier: { hp: 120, damage: 6, reach: 1.5, speed: MARCH_SPEED, radius: BODY_RADIUS },
+  villager: { hp: 30, damage: 2.4, speed: UNIT_SPEED, radius: BODY_RADIUS, range: 6 },   // a small bow; used only when ordered
+  soldier: { hp: 120, damage: 6, reload: MELEE_RELOAD, reach: 1.5, speed: MARCH_SPEED, radius: BODY_RADIUS },
+  halberdier: { hp: 90, damage: 7, reload: MELEE_RELOAD, reach: 2.2, speed: MARCH_SPEED, radius: BODY_RADIUS },
   // The hero: one to a town, tough, quick and far-sighted
-  discoverer: { hp: 330, damage: 6.7, speed: 7.1, radius: 0.4, range: 8 },
-  archer: { hp: 75, damage: 5.4, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10 },
+  discoverer: { hp: 330, damage: 8, speed: 7.1, radius: 0.4, range: 8 },
+  archer: { hp: 75, damage: 6.5, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10 },
   boat: { hp: 60, damage: 0, speed: 7.2, radius: 0.8 },                  // only fishes
-  warboat: { hp: 180, damage: 6, speed: 7.2, radius: 1, range: 9 },      // fights and carries
-  horseman: { hp: 165, damage: 7.2, reach: 1.9, speed: 7.8, radius: 0.5 },
-  horseArcher: { hp: 105, damage: 4.4, speed: 7.4, radius: 0.5, range: 7 },
-  scout: { hp: 60, damage: 2, reach: 1.4, speed: 9, radius: 0.45 },                      // fast and light: made to find things, not to fight
-  knight: { hp: 330, damage: 12, reach: 1.9, speed: 7.2, radius: 0.5 },                              // from the stable (very expensive) or by shipment
-  musketeer: { hp: 105, damage: 12, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10, reload: 2 },
+  warboat: { hp: 180, damage: 7.2, speed: 7.2, radius: 1, range: 9 },      // fights and carries
+  horseman: { hp: 165, damage: 7.2, reload: MELEE_RELOAD, reach: 1.9, speed: 7.8, radius: 0.5 },
+  horseArcher: { hp: 105, damage: 5.3, speed: 7.4, radius: 0.5, range: 7 },
+  scout: { hp: 60, damage: 2, reload: MELEE_RELOAD, reach: 1.4, speed: 9, radius: 0.45 },                      // fast and light: made to find things, not to fight
+  knight: { hp: 330, damage: 12, reload: MELEE_RELOAD, reach: 1.9, speed: 7.2, radius: 0.5 },                              // from the stable (very expensive) or by shipment
+  musketeer: { hp: 105, damage: 14.4, speed: MARCH_SPEED, radius: BODY_RADIUS, range: 10, reload: 2 },
   // Slow and fragile, but hits hard from far away and hurts everything near the hit
   cannon: { hp: 80, damage: 18, speed: 3.25, radius: 0.65, range: 14, reload: 4, splash: 2.5 },
   // A thin, very long barrel: outranges the cannon and wrecks other guns
   culverin: { hp: 50, damage: 16, speed: 3.25, radius: 0.65, range: 21, reload: 5 },
   // Only good against buildings
-  ram: { hp: 240, damage: 0, siege: 80, speed: 3, radius: 0.75, reload: 2 },
+  ram: { hp: 240, damage: 0, siege: 80, speed: 3, radius: 0.75, reload: MELEE_RELOAD },
   // Sleeps somewhere on the map until a town feeds him. His hammer catches everyone round the blow
-  giant: { hp: 1000, damage: 30, reach: 2.5, speed: MARCH_SPEED, radius: 1.1, reload: 2.6 },
+  giant: { hp: 1000, damage: 30, reach: 2.5, speed: MARCH_SPEED, radius: 1.1, reload: 2.17 },
   bear: { hp: 120, damage: 7.2, speed: 3, radius: 0.8 },
   deer: { hp: 70, damage: 0, speed: 4.4, radius: 0.5 },   // slower than people, so they can flee
   // What watches over a ruin's treasure: a soldier and an archer, only stronger
@@ -577,21 +577,23 @@ const STATS = {
 // Armor takes points off every hit, by the kind of attack: swords and hooves are 'melee', arrows and shot are 'pierce'.
 // Cannon balls and rams ('siege') ignore it. A hit always does at least 0.3.
 const ARMOR = {
-  villager: { melee: 0, pierce: 0 }, soldier: { melee: 4, pierce: 2 }, archer: { melee: 0, pierce: 0 },
+  villager: { melee: 0, pierce: 0 }, soldier: { melee: 4, pierce: 2 }, halberdier: { melee: 0, pierce: 0 }, archer: { melee: 0, pierce: 0 },
   scout: { melee: 0, pierce: 1 }, horseman: { melee: 2, pierce: 4 }, horseArcher: { melee: 0, pierce: 2 }, knight: { melee: 6, pierce: 6 },
   musketeer: { melee: 0, pierce: 2 }, discoverer: { melee: 4, pierce: 4 }, bear: { melee: 2, pierce: 0 },
   warboat: { melee: 4, pierce: 6 }, cannon: { melee: 0, pierce: 0 }, culverin: { melee: 0, pierce: 0 },
   ram: { melee: 0, pierce: 16 }, boat: { melee: 0, pierce: 0 },
 };
-const ATTACK_KIND = { archer: 'pierce', horseArcher: 'pierce', musketeer: 'pierce', warboat: 'pierce', tower: 'pierce', fortress: 'pierce',
+const ATTACK_KIND = { villager: 'pierce', archer: 'pierce', horseArcher: 'pierce', musketeer: 'pierce', warboat: 'pierce', tower: 'pierce', fortress: 'pierce',
   cannon: 'siege', culverin: 'siege', ram: 'siege' };
 const ARMOR_SCALE = 0.3;         // damage was cut to 30%, so armor is too
 const ATTACK_COOLDOWN = 2;      // seconds between hits
+const HIT_SLOW = 0.5, HIT_SLOW_TIME = 1;      // a unit that is hit walks this much slower, for this many seconds; another hit restarts the time, no deeper
 // Who has the edge on whom: every kind of attacker has a multiplier against each kind of victim (1 when not listed)
-const GROUPS = { walking: ['soldier', 'archer', 'musketeer', 'villager', 'discoverer'], horse: ['scout', 'horseman', 'horseArcher', 'knight'],
-  gun: ['cannon', 'culverin'], archers: ['archer', 'musketeer'], soldiers: ['soldier'], rams: ['ram'] };
+const GROUPS = { walking: ['soldier', 'halberdier', 'archer', 'musketeer', 'villager', 'discoverer'], horse: ['scout', 'horseman', 'horseArcher', 'knight'],
+  gun: ['cannon', 'culverin'], archers: ['archer', 'musketeer'], soldiers: ['soldier', 'halberdier'], rams: ['ram'] };
 const MATCHUPS = {
   soldier: { other: 1, rules: [['horse', 1.5]] },
+  halberdier: { other: 1, rules: [['horse', 4]] },
   archer: { other: 1, rules: [['soldiers', 1.5]] },
   knight: { other: 1, rules: [['archers', 1.5]] },
   horseman: { other: 1, rules: [['gun', 2], ['archers', 2]] },
@@ -607,7 +609,7 @@ const HELP_RANGE = 8;           // idle fighters this close come to a friend's a
 const WINDUP = 0.3;             // from the start of a swing to the moment it lands
 const GIANT_COST = { food: 2000 };
 const SWING_TIME = WINDUP * 2;
-const TRAIN_TIMES = { villager: 10, scout: 12, soldier: 14, archer: 16, musketeer: 22, knight: 30, horseman: 18, horseArcher: 20, boat: 14, warboat: 24, cannon: 36, culverin: 40, ram: 30 };
+const TRAIN_TIMES = { villager: 10, scout: 12, soldier: 14, halberdier: 14, archer: 16, musketeer: 22, knight: 30, horseman: 18, horseArcher: 20, boat: 14, warboat: 24, cannon: 36, culverin: 40, ram: 30 };
 const MAX_QUEUE = 5;
 const BUILDING_GAP = 0;        // buildings may stand edge to edge
 const BUILDINGS = {
@@ -660,7 +662,7 @@ const AI_LEVELS = {
   normal: { tick: 2.0, villagers: 32, first: 330, wave: 14, grow: 5, reserve: 30 },
   hard:   { tick: 1.2, villagers: 45, first: 240, wave: 20, grow: 6, reserve: 0 },
 };
-const MILITARY = ['soldier', 'archer', 'horseman', 'horseArcher', 'knight', 'musketeer', 'cannon', 'culverin', 'ram'];
+const MILITARY = ['soldier', 'halberdier', 'archer', 'horseman', 'horseArcher', 'knight', 'musketeer', 'cannon', 'culverin', 'ram'];
 
 // ---------- Numbers that used to live next to the code that uses them ----------
 // Population: every unit takes room, a town center gives 10 and a house 5, and no one may pass 150
@@ -669,7 +671,7 @@ const DEFAULT_TRAIN_TIME = 12;          // seconds, for a unit that is not in TR
 const TOWN_QUEUE = 10;                  // a town center queues more than other buildings (MAX_QUEUE)
 const COTTON_GIN = 1.25;                // the cotton gin: more gold from the cotton farm
 // How far each unit sees (squares); a hilltop adds HIGH_SIGHT and its shooters hit harder
-const SIGHT = { discoverer: 16, scout: 15, villager: 9, soldier: 10, archer: 11, horseman: 12, horseArcher: 12, knight: 12, musketeer: 12,
+const SIGHT = { discoverer: 16, scout: 15, villager: 9, soldier: 10, halberdier: 10, archer: 11, horseman: 12, horseArcher: 12, knight: 12, musketeer: 12,
   boat: 10, warboat: 12, cannon: 10, culverin: 13, ram: 7 };
 const BUILDING_SIGHT = { unfinished: 4, townCenter: 21, shooter: 5, barrier: 6, other: 9 };     // added to half its size, or to a tower's range
 const LIGHTHOUSE_SIGHT = 22, LIGHTHOUSE_WIDE = 31;      // twice the area from a hilltop
@@ -766,6 +768,10 @@ function freeShape(geometry) {
   geometry.dispose();
 }
 
+// Three.js works out the place of every object every frame, shown or not. These are used only while shown.
+function hiddenMatrix(force) { if (this.visible) THREE.Object3D.prototype.updateMatrixWorld.call(this, force); }
+function hiddenRaycast(raycaster, hits) { if (this.visible) THREE.Mesh.prototype.raycast.call(this, raycaster, hits); }
+
 function bakeOne(parent, loose, single = false) {
   const old = parent.userData.baked;
   if (old) {
@@ -790,6 +796,9 @@ function bakeOne(parent, loose, single = false) {
     }
     piece.visible = false;
     piece.userData.inBake = true;
+    // from now on it costs nothing and cannot be clicked: the baked shape, the same size, stands in for both
+    piece.updateMatrixWorld = hiddenMatrix;
+    piece.raycast = hiddenRaycast;
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
@@ -833,7 +842,7 @@ function cubed(piece, position, normal, color) {
 }
 
 // People on foot get faces, hair and clothes made of small blocks
-const VOXEL_FOLK = ['villager', 'discoverer', 'soldier', 'archer', 'musketeer'];
+const VOXEL_FOLK = ['villager', 'discoverer', 'soldier', 'halberdier', 'archer', 'musketeer'];
 const HAIR = [0x3a2414, 0x6b3f1d, 0xc78a3a, 0x1f1a17, 0x8a4b26];
 function voxelPerson(unit) {
   if (unit.voxel) return;
@@ -884,6 +893,12 @@ function voxelPerson(unit) {
     for (const [h, d, y] of [[0.7, 0.06, -0.28], [0.06, 0.58, -0.28]]) add(0.04, h, d, 0x9aa0a8, -0.21, y, 0.08, arms[0]);   // shield bands
     add(0.04, 0.06, 0.58, 0x9aa0a8, -0.21, 0.01, 0.08, arms[0]);
     add(0.04, 0.06, 0.58, 0x9aa0a8, -0.21, -0.57, 0.08, arms[0]);
+  } else if (type === 'halberdier') {
+    add(0.6, 0.04, 0.3, 0x8a9099, 0, 1.47, -0.02);                                // a rounder brim to the helmet
+    add(0.09, 0.14, 0.04, 0xaab0b8, 0, 1.36, 0.2);                                // nose guard
+    add(0.42, 0.08, 0.42, 0x7d838c, 0, 1.09, 0);                                  // collar of the cuirass
+    add(0.07, 0.26, 0.02, 0xe9c34a, 0, 0.9, 0.23);                                // gold ridge down the breast
+    add(0.2, 0.2, 0.04, BLUE, 0, 0.45, 0.205);
   } else if (type === 'archer') {
     add(0.5, 0.1, 0.24, DARK_GREEN, 0, 1.52, -0.1);                               // a deep hood and its point
     add(0.24, 0.12, 0.2, 0x2a6b3d, 0, 1.63, -0.14);
@@ -1220,7 +1235,7 @@ function bake(unit) {
   makeLod(unit);
   if (together) instanceUnit(unit, parents.filter(Boolean));
 }
-const INSTANCED = ['villager', 'soldier', 'archer', 'musketeer', 'scout', 'horseman', 'horseArcher', 'knight'];     // drawn together (see below)
+const INSTANCED = ['villager', 'soldier', 'halberdier', 'archer', 'musketeer', 'scout', 'horseman', 'horseArcher', 'knight'];     // drawn together (see below)
 
 // ---------- Crowds ----------
 // A soldier is about seven draw calls (body, two legs, two arms, gear, team circle). In a big battle that is
@@ -1491,7 +1506,8 @@ function updateInstances() {
 function spawn(type, x, z, player) {
   const create = { villager: createVillager, soldier: createSoldier, archer: createArcher, discoverer: createDiscoverer, boat: createBoat,
     warboat: createWarBoat, scout: createScout, horseman: createHorseman, horseArcher: createHorseArcher, cannon: createCannon,
-    culverin: createCulverin, ram: createRam, knight: createKnight, musketeer: createMusketeer, giant: createGiant }[type];
+    culverin: createCulverin, ram: createRam, knight: createKnight, musketeer: createMusketeer, giant: createGiant,
+    halberdier: createHalberdier }[type];
   const unit = own(create(x, z), player);
   player.upgrades.forEach(key => strengthen(unit, key));
   return unit;
@@ -1575,12 +1591,6 @@ let shownDistance = 30;           // further off than that while a mountain is i
 // "Lower graphics" is for slower computers, and only changes this screen
 const LOW_GRAPHICS = 'empireLowGraphics';
 let lowGraphics = (() => { try { return localStorage.getItem(LOW_GRAPHICS) === '1'; } catch { return false; } })();
-// Glasses: only a square in the middle of the screen is drawn in full (see drawThroughGlasses)
-const GLASSES = 'empireGlasses', GLASSES_SIZE = 0.5;            // the square's side, as a share of the screen's height
-// 0: off. 1: rough land and blocks round the square. 2: black round it
-const GLASSES_NAMES = ['off', 'on', 'black'];
-let glasses = (() => { try { return Number(localStorage.getItem(GLASSES)) % 3 || 0; } catch { return 0; } })();
-const middle = new THREE.Frustum();                             // what the camera sees through the square
 const pixelRatio = () => lowGraphics ? Math.min(devicePixelRatio, 1) * 0.75 : Math.min(devicePixelRatio, 2);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
@@ -4480,6 +4490,7 @@ function createSoldier(x, z) {
   // Same movement and selection as a villager, with its own look
   const soldier = createVillager(x, z);
   Object.assign(soldier, STATS.soldier, { type: 'soldier', maxHp: STATS.soldier.hp });
+  delete soldier.range;                                       // the villager's bow does not come with the job
   const { group, arms, hat } = soldier.rig;
   group.remove(...hat);
   part(group, 0.44, 0.18, 0.44, 0x9aa0a8, 0, 1.52, 0);                    // helmet
@@ -4792,29 +4803,42 @@ function poseGiant(v, dt) {
   poseGiantModel(v.giant, v.clock, v.stride ?? 0, v.pace ?? 0, v.slam ?? null, false);
 }
 
-// The one sleeping on the map, if he is still there
-const sleeper = () => sites.find(s => s.kind === 'giant' && !s.done);
-const wakerFor = (player, list) => {
-  const site = sleeper();
-  return site && list.find(u => u.type === 'discoverer' && u.owner === player &&
-    Math.hypot(u.group.position.x - site.x, u.group.position.z - site.z) <= SITE_REACH + 1.5);
-};
-// Far from every town, on open level ground
+// The sleeping giant this player's Discoverer is standing by, if any
+const wakerFor = (player, list) => sites.find(site => site.kind === 'giant' && !site.done &&
+  list.some(u => u.type === 'discoverer' && u.owner === player &&
+    Math.hypot(u.group.position.x - site.x, u.group.position.z - site.z) <= SITE_REACH + 1.5));
+
+// One for every town spot, each the same walk from its own town and nearer to it than to any other, on open level
+// ground. The ones by spots nobody takes are cleared away when the game starts (trimGiants).
 function placeGiant() {
-  let best = null, far = 0;
   const half = HEART / 2 - 8;
-  for (let tries = 0; tries < 600; tries++) {
-    const x = (Math.random() * 2 - 1) * half, z = (Math.random() * 2 - 1) * half;
-    const away = Math.min(...STARTS.map(start => Math.hypot(start.x - x, start.z - z)));
-    if (away <= far || !level(x, z, 3) || heightAt(x, z) > 0.3 || !dry(x, z, 2) || Math.abs(roadGap(x, z)) < 5 ||
-      sites.some(s => Math.hypot(s.x - x, s.z - z) < 10)) continue;
-    [best, far] = [[x, z], away];
+  const gap = Math.min(...STARTS.flatMap((a, i) => STARTS.slice(i + 1).map(b => Math.hypot(a.x - b.x, a.z - b.z))));
+  const walk = Math.min(55, gap * 0.6);
+  for (const town of STARTS) {
+    let best = null, off = Infinity;
+    for (let tries = 0; tries < 900; tries++) {
+      const turn = Math.random() * Math.PI * 2, out = walk + (Math.random() - 0.5) * 24;
+      const x = town.x + Math.sin(turn) * out, z = town.z + Math.cos(turn) * out;
+      if (Math.abs(x) > half || Math.abs(z) > half || !level(x, z, 3) || heightAt(x, z) > 0.3 || !dry(x, z, 2) ||
+        Math.abs(roadGap(x, z)) < 5 || sites.some(s => Math.hypot(s.x - x, s.z - z) < 10)) continue;
+      const theirs = STARTS.some(s => s !== town && Math.hypot(s.x - x, s.z - z) <= Math.hypot(town.x - x, town.z - z));
+      const miss = Math.abs(out - walk) + (theirs ? 1000 : 0);      // by a rival's side only if there is nowhere else
+      if (miss < off) [best, off] = [[x, z], miss];
+    }
+    if (!best) continue;
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      if (Math.hypot(nodes[i].x - best[0], nodes[i].z - best[1]) < 4.5) scene.remove(...(treeGrid = null, navGrids = {}, nodes).splice(i, 1).map(n => n.group));
+    }
+    createSite('giant', ...best).town = town;
   }
-  if (!best) return;
-  for (let i = nodes.length - 1; i >= 0; i--) {
-    if (Math.hypot(nodes[i].x - best[0], nodes[i].z - best[1]) < 4.5) scene.remove(...(treeGrid = null, navGrids = {}, nodes).splice(i, 1).map(n => n.group));
+}
+
+// As many giants as there are players
+function trimGiants(taken) {
+  for (let i = sites.length - 1; i >= 0; i--) {
+    const site = sites[i];
+    if (site.kind === 'giant' && site.town && !taken.includes(site.town)) scene.remove(...sites.splice(i, 1).flatMap(s => [s.group, s.bar]));
   }
-  createSite('giant', ...best);
 }
 
 // ---------- Fishing ----------
@@ -4994,6 +5018,32 @@ function createKnight(x, z) {
   const shield = part(arms[0], 0.1, 0.62, 0.48, steel, -0.13, -0.24, 0.06);
   unit.gear = { lance, shaft, tip, shield };
   unit.healthBar.position.y += 0.3;
+  belongTo(unit);
+  return unit;
+}
+
+// A crested helmet, striped sleeves and an axe on a long spike: the man to put in front of horses
+function createHalberdier(x, z) {
+  const unit = createVillager(x, z);
+  Object.assign(unit, STATS.halberdier, { type: 'halberdier', maxHp: STATS.halberdier.hp });
+  delete unit.range;                                          // the villager's bow does not come with the job
+  const { group, arms, hat } = unit.rig;
+  group.remove(...hat);
+  part(group, 0.44, 0.16, 0.44, 0x9aa0a8, 0, 1.53, 0);
+  part(group, 0.56, 0.05, 0.62, 0x9aa0a8, 0, 1.47, 0);
+  part(group, 0.07, 0.18, 0.5, 0xd8dde3, 0, 1.69, 0);                     // comb
+  part(group, 0.1, 0.14, 0.2, 0xd23b3b, 0, 1.8, -0.2);                    // feather
+  for (const arm of arms) for (const y of [-0.05, -0.22]) part(arm, 0.2, 0.07, 0.24, 0xe9c34a, 0, y, 0);
+  part(group, 0.5, 0.34, 0.44, 0x5b6068, 0, 0.9, 0);                      // cuirass
+  part(group, 0.56, 0.14, 0.42, 0xe9c34a, 0, 0.66, 0);
+  const spear = joint(arms[1], 0.04, -0.45, 0.1);
+  part(spear, 0.08, 2.4, 0.08, WOOD, 0, 0.55, 0);
+  part(spear, 0.07, 0.5, 0.05, 0xd8dde3, 0, 2.0, 0);                      // spike
+  part(spear, 0.05, 0.34, 0.26, 0xd8dde3, 0, 1.6, 0.17);                  // axe blade
+  part(spear, 0.05, 0.2, 0.12, 0xd8dde3, 0, 1.6, 0.34);
+  part(spear, 0.05, 0.08, 0.2, 0x9aa0a8, 0, 1.62, -0.14);                 // hook
+  unit.gear = { spear };
+  unit.healthBar.position.y = 2.6;
   belongTo(unit);
   return unit;
 }
@@ -5532,7 +5582,16 @@ const savedNature = () => { try { return localStorage.getItem(NATURE) === 'old' 
 let natureNow = lowGraphics ? 'old' : savedNature();           // the old trees are a few boxes each
 rockCubes.value = natureNow === 'voxel' ? 1 : 0;
 // Gives a tree or a resource its shape, in whichever style is picked
+// Trees and rocks stand still, thousands of them: worked out again only when moved, shrunk or dressed anew
+function stillMatrix(force) {
+  const { position: at, scale, userData: last } = this;
+  if (last.x === at.x && last.y === at.y && last.z === at.z && last.s === scale.x && !last.stale) return;
+  Object.assign(last, { x: at.x, y: at.y, z: at.z, s: scale.x, stale: false });
+  THREE.Object3D.prototype.updateMatrixWorld.call(this, true);
+}
+
 function dressNode(mesh, kind, x, z) {
+  if (mesh.parent) mesh.parent.userData.stale = true;
   mesh.scale.set(1, 1, 1);
   mesh.rotation.y = 0;
   if (natureNow === 'old') {
@@ -5562,6 +5621,7 @@ function createNode(kind, x, z) {
   group.add(mesh);
   group.position.set(x, heightAt(x, z), z);
   if (kind !== 'wood') group.rotation.y = Math.floor(hash(x, z, 51) * 4) * Math.PI / 2;
+  group.updateMatrixWorld = stillMatrix;
   scene.add(group);
   const max = { wood: 100, food: 150, gold: 600, metal: 600 }[kind];
   treeGrid = null;
@@ -5741,7 +5801,7 @@ function growNature() {
       for (const [dx, dz] of BERRY_PATCH) createNode('food', px - start.side * (dx - 0.9), pz + start.row * (dz - 1.5));
     };
     for (const [dx, dz] of [[-9, -2], [-11, 0], [-9, 1], [-11, 3], [-9, 4], [-12, -3], [-13, 1]]) createNode('wood', ...at(dx, dz));
-    forest(-27, -16, -16, 18);                     // behind the town
+    forest(ENGINE.on ? -29 : -27, ENGINE.on ? -18 : -16, -16, 18);             // behind the town
     forest(-10, 14, 26, 34);                       // past the town
     berries(9, 4);
     for (const [cx, cz, rich] of [[9, -7, true], [-22, 26, false], [27, -30, true]]) gold(cx, cz, rich);      // home, far corner, toward the middle
@@ -5946,12 +6006,12 @@ function engineForests() {
   const scale = Math.max(0.5, HEART / 320), half = HEART / 2, salt = Math.floor(Math.random() * 900), spots = engineSpots();
   const field = (x, z) => noise(x, z, 34 * scale, salt) * 0.65 + noise(x, z, 16 * scale, salt + 3) * 0.35;
   const clearOf = (x, z) => !rough(x, z, 0.9) && Math.abs(x - riverX(z)) > RIVER_HALF + 2.5 && roadGap(x, z) > 3.5 &&
-    !STARTS.some(s => Math.hypot(x - s.x, z - s.z) < 9) && !spots.some(([a, b]) => Math.hypot(x - a, z - b) < 4.5) &&
+    !townYard(x, z) && !townLane(x, z) && !spots.some(([a, b]) => Math.hypot(x - a, z - b) < 4.5) &&
     !ENGINE.placed.some(([a, b]) => Math.hypot(x - a, z - b) < 6);
   const step = 2, spots2 = [];
   for (let x = -half + 3; x < half - 3; x += step) for (let z = -half + 3; z < half - 3; z += step) if (clearOf(x, z) && (coastDistance(x, z) > 14 || Math.random() < 0.06)) spots2.push([field(x, z), x, z]);   // almost none on the sand
   spots2.sort((a, b) => b[0] - a[0]);
-  const cut = spots2[Math.floor(spots2.length * 0.32)]?.[0] ?? 1;          // about a third of the open land is forest, in more and smaller woods
+  const cut = spots2[Math.floor(spots2.length * 0.45)]?.[0] ?? 1;          // nearly half of the open land is forest, in more and smaller woods
   const taken = new Set(nodes.filter(n => n.kind === 'wood').map(n => `${Math.round(n.x / 1.4)},${Math.round(n.z / 1.4)}`));
   for (const [f, x, z] of spots2) {
     if (f < cut || Math.random() > Math.min(1, (f - cut) * 8 + 0.4) || noise(x, z, 5, salt + 8) > 0.88) continue;       // thinner at the rim, and clearings
@@ -6272,7 +6332,7 @@ const onHigh = o => heightAt(o.group.position.x, o.group.position.z) > HILL_HEIG
 // Archers, guns and the like shoot farther and harder from the top of a hill
 const HILL_SHOOTER = 1.1;
 const shooterBonus = u => u.range && u.group && !u.half && onHigh(u) ? HILL_SHOOTER : 1;
-const rangeOf = u => u.range ? Math.round(u.range * shooterBonus(u) * 10) / 10 : u.type === 'villager' && u.target?.deer ? HUNT_RANGE : undefined;
+const rangeOf = u => u.type === 'villager' && u.target?.deer ? HUNT_RANGE : u.range ? Math.round(u.range * shooterBonus(u) * 10) / 10 : undefined;
 // Up on a wall, as opposed to merely on a hill
 
 // The road runs east to west, north and south of the middle, winding a little
@@ -6570,6 +6630,19 @@ function shapeLand(wanted) {
   drawCliffs(heartLand);
 }
 
+// Round every town the ground is open, and farther on the camera's side (below the town on screen)
+const townYard = (x, z) => STARTS.some(s => Math.hypot(x - s.x, z - s.z) < 16 || (z > s.z && z - s.z < 22 && Math.abs(x - s.x) < 14));
+// Nothing tall close by, nor anywhere in front of a town, where it would hide it from the camera
+const noRock = (x, z) => STARTS.some(s => Math.hypot(x - s.x, z - s.z) < 16 || (z > s.z && z - s.z < 32 && Math.abs(x - s.x) < 18));
+// A winding way, 8 wide, from every town to the middle of the map stays free of forest, so armies are not stuck
+function townLane(x, z) {
+  const mx = STARTS.reduce((sum, s) => sum + s.x, 0) / STARTS.length, mz = STARTS.reduce((sum, s) => sum + s.z, 0) / STARTS.length;
+  return STARTS.some(s => {
+    const ax = mx - s.x, az = mz - s.z, t = THREE.MathUtils.clamp(((x - s.x) * ax + (z - s.z) * az) / (ax * ax + az * az || 1), 0, 1);
+    return Math.hypot(x - s.x - ax * t + Math.sin(t * 9) * 3, z - s.z - az * t) < 4;
+  });
+}
+
 // What each town starts with, as places in the world: mountains and forests keep off them
 function engineSpots() {
   const offsets = [[9, -7], [-22, 26], [27, -30], [-6, -26], [14, 26], [-30, 8],
@@ -6588,7 +6661,7 @@ function generateLand() {
   const index = (i, j) => j * LAND_CELLS + i;
   const wild = (x, z) => Math.abs(x - riverX(z)) < RIVER_HALF + 7 || roadGap(x, z) < 6 ||
     posts.some(([px, pz]) => Math.hypot(x - px, z - pz) < 9) || spots.some(([px, pz]) => Math.hypot(x - px, z - pz) < 9);
-  const keep = (x, z) => wild(x, z) || STARTS.some(s => Math.hypot(x - s.x, z - s.z) < home);
+  const keep = (x, z) => wild(x, z) || noRock(x, z) || STARTS.some(s => Math.hypot(x - s.x, z - s.z) < home);
   const near = new Uint8Array(LAND_CELLS * LAND_CELLS);            // squares a mountain or lake leaves alone, round a hill
   const inHeart = (x, z) => Math.abs(x) < half - 3 && Math.abs(z) < half - 3;
 
@@ -6636,7 +6709,7 @@ function generateLand() {
   const blob = (kind, cx, cz, radius, tag) => {
     for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
       const [x, z] = centre(i + lo, j + lo);
-      if (Math.hypot(x - cx, z - cz) < radius * (0.85 + noise(x, z, 6, salt + tag) * 0.4) && free(i + lo, j + lo) && !wild(x, z)) landGrid[index(i + lo, j + lo)] = kind;
+      if (Math.hypot(x - cx, z - cz) < radius * (0.85 + noise(x, z, 6, salt + tag) * 0.4) && free(i + lo, j + lo) && !wild(x, z) && !(kind === ROCK ? noRock(x, z) : townYard(x, z))) landGrid[index(i + lo, j + lo)] = kind;
     }
   };
   // one big mountain a short way from every town, in the best open place for it
@@ -6644,12 +6717,12 @@ function generateLand() {
     const R = BIG_LAYOUT ? 10 : 9;
     let best = null, most = -1;
     for (let t = 0; t < 60; t++) {
-      const angle = rand() * Math.PI * 2, d = home - 6 + rand() * 12, x = start.x + Math.cos(angle) * d, z = start.z + Math.sin(angle) * d;
-      if (!inHeart(x, z) || wild(x, z)) continue;
+      const angle = rand() * Math.PI * 2, d = home - 2 + rand() * 12, x = start.x + Math.cos(angle) * d, z = start.z + Math.sin(angle) * d;
+      if (!inHeart(x, z) || wild(x, z) || noRock(x, z)) continue;          // behind or beside the town, never in front
       let score = 0;
       for (let a = 0; a < 12; a++) for (const r of [0, R * 0.5, R * 0.9]) {
         const px = x + Math.cos(a * 0.52) * r, pz = z + Math.sin(a * 0.52) * r;
-        if (inHeart(px, pz) && !wild(px, pz)) score++;
+        if (inHeart(px, pz) && !wild(px, pz) && !noRock(px, pz)) score++;
       }
       if (score > most) [best, most] = [[x, z], score];
     }
@@ -9239,10 +9312,16 @@ const walkable = (x, z, side) => clear(x, z, 0, side);
 
 // Does the straight line from a to b cross a building or water?
 function isBlocked(a, b, side = null) {
-  const steps = Math.ceil(a.distanceTo(b) / 0.3);
+  const steps = Math.ceil(a.distanceTo(b) / 0.3), grid = navGrids[`${side}`], half = MAP_SIZE / 2;
   for (let i = 1; i < steps; i++) {
-    const t = i / steps;
-    if (!walkable(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, side)) return true;
+    const t = i / steps, x = a.x + (b.x - a.x) * t, z = a.y + (b.y - a.y) * t;
+    if (grid) {                                  // open squares all round the point: no need to look closer
+      const u = Math.floor(x + half), v = Math.floor(z + half), at = v * CELLS + u;
+      // (water is still asked for: a bank can bend, or a side stream slip, between four open squares)
+      if (u >= 0 && v >= 0 && u < CELLS - 1 && v < CELLS - 1 && grid[at] && grid[at + 1] && grid[at + CELLS] && grid[at + CELLS + 1] &&
+        dry(x, z)) continue;
+    }
+    if (!walkable(x, z, side)) return true;
   }
   return false;
 }
@@ -9317,6 +9396,63 @@ function buildNavGrid(side) {
   return navGrid;
 }
 
+// A felled tree only opens ground, so the maps are patched where it stood instead of drawn afresh
+function treeFelled(tree) {
+  if (!treeGrid || treeGrid.length !== CELLS * CELLS) { navGrids = {}; return; }
+  const half = MAP_SIZE / 2, near = nodes.filter(n => n.kind === 'wood' && Math.abs(n.x - tree.x) <= 3 && Math.abs(n.z - tree.z) <= 3);
+  const freed = [];
+  for (let z = Math.ceil(tree.z - TREE_BLOCK); z <= tree.z + TREE_BLOCK; z++) {
+    for (let x = Math.ceil(tree.x - TREE_BLOCK); x <= tree.x + TREE_BLOCK; x++) {
+      const i = x + half, j = z + half, at = j * CELLS + i;
+      if (i < 1 || j < 1 || i >= CELLS - 1 || j >= CELLS - 1 || !treeGrid[at] || near.some(n => Math.hypot(x - n.x, z - n.z) <= TREE_BLOCK)) continue;
+      treeGrid[at] = 0;
+      freed.push([at, x, z]);
+    }
+  }
+  if (!freed.length) return;
+  for (const key of Object.keys(navGrids)) {
+    const grid = navGrids[key], side = key === 'bear' ? 'bear' : key === 'null' ? null : Number(key);
+    let waiting = freed.filter(([at, x, z]) => !grid[at] && walkable(x, z, side)).map(([at]) => at);
+    for (const at of waiting) grid[at] = 1;
+    joinAreas(grid, waiting);
+    if (grid.regions) openInRegions(grid, waiting);
+    grid.routes.length = 0;
+  }
+}
+
+// Each patch of newly opened squares takes the number of the area it touches; areas it joins take the biggest one's.
+// Only the smaller areas are walked to be renumbered, so a pocket in a forest costs next to nothing.
+function joinAreas(grid, opened) {
+  const { areas } = grid, pending = new Set(opened);
+  if (!grid.sizes) {                                       // counted the first time a map is patched
+    grid.sizes = [];
+    for (const area of areas) if (area) grid.sizes[area] = (grid.sizes[area] ?? 0) + 1;
+  }
+  const sizes = grid.sizes, around = at => [at - 1, at + 1, at - CELLS, at + CELLS];
+  for (const seed of opened) {
+    if (!pending.delete(seed)) continue;
+    const patch = [seed], touched = new Map();             // area -> one square of it
+    for (let i = 0; i < patch.length; i++) {
+      for (const next of around(patch[i])) {
+        if (pending.delete(next)) patch.push(next);
+        else if (areas[next]) touched.set(areas[next], next);
+      }
+    }
+    const [keep = Math.max(1, sizes.length), ...others] = [...touched.keys()].sort((a, b) => sizes[b] - sizes[a]);
+    for (const at of patch) areas[at] = keep;
+    sizes[keep] = (sizes[keep] ?? 0) + patch.length;
+    for (const other of others) {
+      const todo = [touched.get(other)];
+      areas[todo[0]] = keep;
+      while (todo.length) {
+        for (const next of around(todo.pop())) if (areas[next] === other) { areas[next] = keep; todo.push(next); }
+      }
+      sizes[keep] += sizes[other];
+      sizes[other] = 0;
+    }
+  }
+}
+
 // Gives every connected stretch of open ground its own number
 function areasOf(navGrid) {
   const areas = new Int32Array(navGrid.length), todo = new Int32Array(navGrid.length);
@@ -9325,13 +9461,16 @@ function areasOf(navGrid) {
     if (!navGrid[seed] || areas[seed]) continue;
     areas[seed] = ++count;
     todo[0] = seed;
-    for (let size = 1; size;) {
+    let size = 1;
+    const take = next => {
+      if (navGrid[next] && !areas[next]) { areas[next] = count; todo[size++] = next; }
+    };
+    while (size) {
       const at = todo[--size], x = at % CELLS;
-      for (const next of [x > 0 ? at - 1 : -1, x < CELLS - 1 ? at + 1 : -1, at - CELLS, at + CELLS]) {
-        if (next < 0 || next >= navGrid.length || !navGrid[next] || areas[next]) continue;
-        areas[next] = count;
-        todo[size++] = next;
-      }
+      if (x > 0) take(at - 1);
+      if (x < CELLS - 1) take(at + 1);
+      if (at >= CELLS) take(at - CELLS);
+      if (at + CELLS < navGrid.length) take(at + CELLS);
     }
   }
   return areas;
@@ -9351,6 +9490,174 @@ function sharedRoute(navGrid, start, goal, side) {
 }
 
 let pathCut = false;       // did the last path asked for stop short of its goal?
+let pathEager = 1.2;       // above 1 the search leans toward the goal: far fewer squares, a route a little longer at worst
+
+// Smallest estimate on top
+function heapPush(heap, item) {
+  let i = heap.push(item) - 1;
+  for (let up; i > 0 && heap[up = (i - 1) >> 1][0] > item[0]; i = up) heap[i] = heap[up];
+  heap[i] = item;
+}
+function heapPop(heap) {
+  const top = heap[0], item = heap.pop();
+  if (heap.length) {
+    let i = 0;
+    for (let child; (child = i * 2 + 1) < heap.length; i = child) {
+      if (child + 1 < heap.length && heap[child + 1][0] < heap[child][0]) child++;
+      if (heap[child][0] >= item[0]) break;
+      heap[i] = heap[child];
+    }
+    heap[i] = item;
+  }
+  return top;
+}
+
+// ---------- Regions ----------
+// The map is cut into blocks, and each block into the pieces of open ground inside it. A long walk is first
+// planned from piece to piece, a few thousand of them, and the search over squares then stays along that way.
+const REGION = 16;
+let regionFar = 60;        // walks longer than this many squares are planned by region first
+
+function regionsOf(grid) {
+  const of = new Int32Array(grid.length).fill(-1), todo = new Int32Array(REGION * REGION), middle = [], links = [];
+  for (let z0 = 0; z0 < CELLS; z0 += REGION) {
+    for (let x0 = 0; x0 < CELLS; x0 += REGION) {
+      const x1 = Math.min(CELLS, x0 + REGION), z1 = Math.min(CELLS, z0 + REGION);
+      for (let z = z0; z < z1; z++) {
+        for (let x = x0; x < x1; x++) {
+          const seed = z * CELLS + x;
+          if (!grid[seed] || of[seed] >= 0) continue;
+          const id = links.length;
+          links.push(new Set());
+          of[seed] = id;
+          todo[0] = seed;
+          let size = 1, sumX = 0, sumZ = 0, count = 0;
+          const take = next => {
+            if (grid[next] && of[next] < 0) { of[next] = id; todo[size++] = next; }
+          };
+          while (size) {
+            const at = todo[--size], cx = at % CELLS, cz = (at - cx) / CELLS;
+            sumX += cx; sumZ += cz; count++;
+            if (cx > x0) take(at - 1);
+            if (cx < x1 - 1) take(at + 1);
+            if (cz > z0) take(at - CELLS);
+            if (cz < z1 - 1) take(at + CELLS);
+          }
+          middle.push([sumX / count, sumZ / count]);
+        }
+      }
+    }
+  }
+  // pieces that touch across a block's edge are neighbours
+  const join = (at, next) => {
+    if (of[at] >= 0 && of[next] >= 0) { links[of[at]].add(of[next]); links[of[next]].add(of[at]); }
+  };
+  for (let z = 0; z < CELLS; z++) for (let x = REGION - 1; x < CELLS - 1; x += REGION) join(z * CELLS + x, z * CELLS + x + 1);
+  for (let z = REGION - 1; z < CELLS - 1; z += REGION) for (let x = 0; x < CELLS; x++) join(z * CELLS + x, (z + 1) * CELLS + x);
+  return { of, middle, links };
+}
+
+// Newly opened squares join a piece beside them in their own block, and make neighbours of whatever they now touch
+function openInRegions(grid, opened) {
+  const { of, links, middle } = grid.regions;
+  const block = at => `${Math.floor(at % CELLS / REGION)},${Math.floor(at / CELLS / REGION)}`;
+  let waiting = [...opened];
+  while (waiting.length) {
+    const before = waiting.length;
+    waiting = waiting.filter(at => {
+      const host = [at - 1, at + 1, at - CELLS, at + CELLS].find(next => of[next] >= 0 && block(next) === block(at));
+      if (host === undefined) return true;
+      of[at] = of[host];
+      return false;
+    });
+    if (waiting.length < before) continue;
+    const at = waiting.shift();                        // nothing beside it in this block: it starts a piece of its own
+    of[at] = links.length;
+    links.push(new Set());
+    middle.push([at % CELLS, Math.floor(at / CELLS)]);
+  }
+  for (const at of opened) {
+    for (const next of [at - 1, at + 1, at - CELLS, at + CELLS]) {
+      if (of[next] >= 0 && of[next] !== of[at]) { links[of[at]].add(of[next]); links[of[next]].add(of[at]); }
+    }
+  }
+}
+
+// The pieces a walk should pass through, and those beside them: the search over squares looks nowhere else
+function corridor(grid, first, last) {
+  const { of, middle, links } = grid.regions ??= regionsOf(grid);
+  const a = of[first], b = of[last] >= 0 ? of[last] : [last - 1, last + 1, last - CELLS, last + CELLS].map(at => of[at]).find(id => id >= 0);
+  if (!(a >= 0) || b === undefined) return null;
+  const apart = (i, j) => Math.hypot(middle[i][0] - middle[j][0], middle[i][1] - middle[j][1]);
+  const cost = new Map([[a, 0]]), from = new Map(), done = new Set(), heap = [[apart(a, b), a]];
+  while (heap.length) {
+    const [, now] = heapPop(heap);
+    if (now === b) break;
+    if (done.has(now)) continue;
+    done.add(now);
+    for (const next of links[now]) {
+      const total = cost.get(now) + apart(now, next);
+      if (total >= (cost.get(next) ?? Infinity)) continue;
+      cost.set(next, total);
+      from.set(next, now);
+      heapPush(heap, [total + apart(next, b), next]);
+    }
+  }
+  if (a !== b && !from.has(b)) return null;
+  const allowed = new Uint8Array(links.length);
+  for (let i = b; i !== undefined; i = from.get(i)) {
+    allowed[i] = 1;
+    for (const next of links[i]) allowed[next] = 1;
+  }
+  return { of, allowed };
+}
+
+// A* over the squares, only inside `within` when given. The working lists are kept and only the used squares wiped.
+let searchCost = new Float64Array(0), searchFrom = null, searchDone = null;
+function searchCells(navGrid, first, last, within) {
+  if (searchCost.length !== navGrid.length) {
+    searchCost = new Float64Array(navGrid.length).fill(Infinity);     // 32-bit rounding made it redo squares
+    searchFrom = new Int32Array(navGrid.length).fill(-1);
+    searchDone = new Uint8Array(navGrid.length);
+  }
+  const cost = searchCost, from = searchFrom, done = searchDone, touched = [first], heap = [[0, first]];
+  const guess = i => {                                              // the walk over open squares, straight and diagonal
+    const dx = Math.abs(i % CELLS - last % CELLS), dz = Math.abs(Math.floor(i / CELLS) - Math.floor(last / CELLS));
+    return dx + dz - 0.586 * Math.min(dx, dz);
+  };
+  const open = (x, z) => {
+    if (x < 0 || z < 0 || x >= CELLS || z >= CELLS) return false;
+    const at = z * CELLS + x;
+    return at === last || Boolean(navGrid[at]) && (!within || within.allowed[within.of[at]] === 1);
+  };
+  cost[first] = 0;
+  let closest = first;
+  while (heap.length) {
+    const [, current] = heapPop(heap);
+    if (done[current]) continue;
+    done[current] = 1;
+    if (guess(current) < guess(closest)) closest = current;
+    if (current === last) break;
+    const x = current % CELLS, z = Math.floor(current / CELLS);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if ((!dx && !dz) || !open(x + dx, z + dz)) continue;
+        if (dx && dz && (!open(x + dx, z) || !open(x, z + dz))) continue;   // no corner cutting
+        const next = (z + dz) * CELLS + x + dx;
+        const total = cost[current] + (dx && dz ? Math.SQRT2 : 1);
+        if (total >= cost[next]) continue;
+        if (cost[next] === Infinity) touched.push(next);
+        cost[next] = total;
+        from[next] = current;
+        heapPush(heap, [total + pathEager * guess(next), next]);
+      }
+    }
+  }
+  const reached = from[last] !== -1, chain = [];
+  for (let i = reached ? from[last] : closest; i !== -1 && i !== first; i = from[i]) chain.push(i);
+  for (const i of touched) { cost[i] = Infinity; from[i] = -1; done[i] = 0; }
+  return { reached, closest, chain: chain.reverse() };
+}
 
 // A* over the grid, then cut the zigzags out of the result
 function findPath(start, goal, side = null) {
@@ -9367,7 +9674,8 @@ function findPath(start, goal, side = null) {
   let last = cell(goal.y) * CELLS + cell(goal.x);
   // Cut off (the other bank, say): head for the closest spot that can be reached
   const home = navGrid.areas[first];
-  if (home && ![-CELLS - 1, -CELLS, -CELLS + 1, -1, 0, 1, CELLS - 1, CELLS, CELLS + 1].some(d => navGrid.areas[last + d] === home)) {
+  // only a straight neighbour can lead in: counting corners sent the search over the whole map for nothing
+  if (home && ![-CELLS, -1, 0, 1, CELLS].some(d => navGrid.areas[last + d] === home)) {
     const gx = last % CELLS, gz = Math.floor(last / CELLS);
     let nearest = Infinity;
     for (let i = 0; i < navGrid.length; i++) {
@@ -9379,70 +9687,31 @@ function findPath(start, goal, side = null) {
     cut = pathCut = true;
     if (last === first) return [goal];
   }
-  const cost = new Float64Array(CELLS * CELLS).fill(Infinity);      // 32-bit rounding made it redo squares
-  const done = new Uint8Array(CELLS * CELLS);
-  const from = new Int32Array(CELLS * CELLS).fill(-1);
-  const guess = i => Math.hypot(i % CELLS - last % CELLS, Math.floor(i / CELLS) - Math.floor(last / CELLS));
-
-  // Smallest estimate on top
-  const heap = [[0, first]];
-  const push = item => {
-    let i = heap.push(item) - 1;
-    for (let up; i > 0 && heap[up = (i - 1) >> 1][0] > item[0]; i = up) heap[i] = heap[up];
-    heap[i] = item;
-  };
-  const pop = () => {
-    const top = heap[0], item = heap.pop();
-    if (heap.length) {
-      let i = 0;
-      for (let child; (child = i * 2 + 1) < heap.length; i = child) {
-        if (child + 1 < heap.length && heap[child + 1][0] < heap[child][0]) child++;
-        if (heap[child][0] >= item[0]) break;
-        heap[i] = heap[child];
-      }
-      heap[i] = item;
-    }
-    return top;
-  };
-
-  cost[first] = 0;
-  const open = (x, z) => x >= 0 && z >= 0 && x < CELLS && z < CELLS &&
-    (navGrid[z * CELLS + x] || z * CELLS + x === last);
-  let closest = first;
-  while (heap.length) {
-    const [, current] = pop();
-    if (done[current]) continue;
-    done[current] = 1;
-    if (guess(current) < guess(closest)) closest = current;
-    if (current === last) break;
-    const x = current % CELLS, z = Math.floor(current / CELLS);
-    for (let dz = -1; dz <= 1; dz++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        if ((!dx && !dz) || !open(x + dx, z + dz)) continue;
-        if (dx && dz && (!open(x + dx, z) || !open(x, z + dz))) continue;   // no corner cutting
-        const next = (z + dz) * CELLS + x + dx;
-        const total = cost[current] + (dx && dz ? Math.SQRT2 : 1);
-        if (total >= cost[next]) continue;
-        cost[next] = total;
-        from[next] = current;
-        push([total + guess(next), next]);
-      }
-    }
-  }
-  const reached = from[last] !== -1;
+  const gap = Math.hypot(last % CELLS - first % CELLS, Math.floor(last / CELLS) - Math.floor(first / CELLS));
+  const within = gap > regionFar ? corridor(navGrid, first, last) : null;
+  let found = searchCells(navGrid, first, last, within);
+  if (!found.reached && within) found = searchCells(navGrid, first, last, null);
+  const { reached, closest, chain } = found;
   if (!reached && first !== last) pathCut = true;
   if (!reached && closest === first) return [goal];
 
-  const points = reached ? [goal] : [];
-  for (let i = reached ? from[last] : closest; i !== -1 && i !== first; i = from[i]) {
-    points.unshift(new THREE.Vector2(i % CELLS - MAP_SIZE / 2, Math.floor(i / CELLS) - MAP_SIZE / 2));
-  }
-  // Keep only the points where the route actually has to turn
+  const points = chain.map(i => new THREE.Vector2(i % CELLS - MAP_SIZE / 2, Math.floor(i / CELLS) - MAP_SIZE / 2));
+  if (reached) points.push(goal);
+  // Keep only the points where the route actually has to turn: from each corner reach for the farthest point in
+  // sight, looking in doubling steps and then halving in, so a long straight is not tried one square at a time
   const path = [];
   let here = start;
   for (let i = 0; i < points.length;) {
-    let far = i;
-    while (far + 1 < points.length && far - i < 48 && !isBlocked(here, points[far + 1], side)) far++;
+    let far = i, step = 1, wall = Math.min(points.length, i + 49);
+    while (far + step < wall) {
+      if (isBlocked(here, points[far + step], side)) wall = far + step;
+      else { far += step; step *= 2; }
+    }
+    while (wall - far > 1) {
+      const mid = (far + wall) >> 1;
+      if (isBlocked(here, points[mid], side)) wall = mid;
+      else far = mid;
+    }
     here = points[far];
     path.push(here);
     i = far + 1;
@@ -10236,8 +10505,8 @@ function updateGathering(dt) {
       node.group.scale.setScalar(0.5 + 0.5 * node.left / node.max);
       if (node.left <= 0) {
         scene.remove(node.group);
-        (treeGrid = null, navGrids = {}, nodes).splice(nodes.indexOf(node), 1);
-        if (node.kind === 'wood') navGrids = {};                        // a gap in the forest
+        nodes.splice(nodes.indexOf(node), 1);
+        if (node.kind === 'wood') treeFelled(node);                     // a gap in the forest; other piles block nothing
       }
     } else if (!v.path.length && performance.now() < (v.retryAt ?? 0)) {
       continue;
@@ -10256,7 +10525,7 @@ function updateTools(dt) {
     // Walking with something: the load shows in place of the tool
     const carried = !v.working && !v.hammering && !v.farm && v.cargo.amount > 0 ? v.cargo.kind : null;
     const held = v.gather?.kind === 'metal' ? 'gold' : v.gather?.kind;          // metal is dug with the same pick
-    const hunting = v.type === 'villager' && Boolean(v.target?.deer);
+    const hunting = v.type === 'villager' && Boolean(v.target);          // the bow comes out for any shooting
     if (hunting) huntBow(v).visible = true;
     else if (v.huntBow) v.huntBow.visible = false;
     const kind = hunting ? null : v.hammering ? 'hammer' : v.farm && v.working ? 'farm' : carried ? (carried === 'food' ? 'food' : null) : held;
@@ -10352,7 +10621,50 @@ function fall(v) {
   }
   scene.add(v.group);
   playSound('death', v.group.position.x, v.group.position.z);
-  corpses.push({ v, age: 0, y: v.group.position.y });
+  corpses.push({ v, age: 0, y: v.group.position.y, shape: inOnePiece(v.group) });
+}
+
+// A body falls, lies and sinks without moving a limb, so its shapes are joined into one to draw
+function inOnePiece(group) {
+  group.updateWorldMatrix(true, true);
+  const inverse = new THREE.Matrix4().copy(group.matrixWorld).invert(), pieces = [];
+  group.traverseVisible(o => {
+    if (o.isMesh && !o.isInstancedMesh && o.material.isMeshLambertMaterial && !o.material.map) pieces.push(o);
+  });
+  if (pieces.length < 2) return null;
+  const corners = g => (g.index ?? g.attributes.position).count;
+  const total = pieces.reduce((sum, piece) => sum + corners(piece.geometry), 0);
+  const position = new Float32Array(total * 3), normal = new Float32Array(total * 3), color = new Float32Array(total * 3);
+  // copied number by number: a death must not cost a frame
+  const place = new THREE.Matrix4(), turn = new THREE.Matrix3();
+  let at = 0;
+  for (const { geometry, material, matrixWorld } of pieces) {
+    const e = place.multiplyMatrices(inverse, matrixWorld).elements, f = turn.getNormalMatrix(place).elements;
+    const order = geometry.index?.array, from = geometry.attributes.position.array, facing = geometry.attributes.normal.array;
+    const own = material.vertexColors ? geometry.attributes.color.array : null, { r, g, b } = material.color;
+    for (let k = 0, n = corners(geometry); k < n; k++, at += 3) {
+      const i = (order ? order[k] : k) * 3, x = from[i], y = from[i + 1], z = from[i + 2];
+      position[at] = e[0] * x + e[4] * y + e[8] * z + e[12];
+      position[at + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+      position[at + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+      const u = facing[i], v = facing[i + 1], w = facing[i + 2];
+      normal[at] = f[0] * u + f[3] * v + f[6] * w;
+      normal[at + 1] = f[1] * u + f[4] * v + f[7] * w;
+      normal[at + 2] = f[2] * u + f[5] * v + f[8] * w;
+      color[at] = r * (own ? own[i] : 1);
+      color[at + 1] = g * (own ? own[i + 1] : 1);
+      color[at + 2] = b * (own ? own[i + 2] : 1);
+    }
+  }
+  const shape = new THREE.BufferGeometry();
+  shape.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  shape.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  shape.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  const body = new THREE.Mesh(shape, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  body.castShadow = body.receiveShadow = true;
+  for (const piece of pieces) piece.removeFromParent();
+  group.add(body);
+  return body;
 }
 
 function updateCorpses(dt) {
@@ -10369,6 +10681,8 @@ function updateCorpses(dt) {
     });
     if (gone >= 1) {
       scene.remove(group);
+      corpse.shape?.geometry.dispose();
+      corpse.shape?.material.dispose();
       corpses.splice(i, 1);
     }
   }
@@ -10489,8 +10803,7 @@ const onScreen = pos => {
 };
 
 function updateAnimations(dt) {
-  if (glasses) view.copy(middle);
-  else if (lowGraphics) view.setFromProjectionMatrix(viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  if (lowGraphics) view.setFromProjectionMatrix(viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
   updateCorpses(dt);
   updateCrowd(dt);
   updateGunTeams();
@@ -10518,7 +10831,7 @@ function updateAnimations(dt) {
     if (walking) v.stride = (v.stride ?? 0) + moved * (v.giant ? 1.1 : v.mount ? 1.7 : 2.8);
     v.pace = (v.pace ?? 0) + ((walking ? 1 : 0) - (v.pace ?? 0)) * Math.min(1, dt * 10);
     const swing = Math.sin(v.stride ?? 0) * v.pace;
-    if ((lowGraphics || glasses) && !onScreen(pos)) continue;
+    if (lowGraphics && !onScreen(pos)) continue;
 
     if (v.rig) posePerson(v, swing);
     else if (v.mount) poseHorse(v, dt);
@@ -10592,7 +10905,7 @@ const BUILDING_NOTES = { fortress: 'Shoots bears; people can shelter inside', lu
   huntingLodge: 'Hunters drop meat here: +25% food', library: 'Research that helps everyone',
   healer: 'Heals units nearby', lighthouse: 'Sees far; twice the area from a hill' };
 const TITLES = { giant: 'War giant', discoverer: 'Discoverer', culverin: 'Long cannon', ram: 'Battering ram', villager: 'Villager', soldier: 'Soldier', archer: 'Archer', boat: 'Fishing boat', warboat: 'War boat',
-  horseman: 'Horseman', horseArcher: 'Horse archer', cannon: 'Cannon', knight: 'Knight', musketeer: 'Musketeer', scout: 'Scout', bear: 'Bear' };
+  horseman: 'Horseman', horseArcher: 'Horse archer', cannon: 'Cannon', knight: 'Knight', musketeer: 'Musketeer', scout: 'Scout', bear: 'Bear', halberdier: 'Halberdier' };
 
 function activity(v) {
   if (v.shift > 0) return v.hitched ? 'Hitching the horses' : 'Setting up to fire';
@@ -10966,7 +11279,7 @@ function updateStatus() {
   const total = type => everyone().filter(u => u.owner === me && u.type === type).length;
   const done = type => buildings.filter(b => b.owner === me && b.type === type && b.progress >= 1).length;
   document.getElementById('status').textContent =
-    `Selected: ${count} \u00b7 Population: ${popUsed()}/${popCap()} \u00b7 Villagers: ${total('villager')} \u00b7 Soldiers: ${total('soldier')} \u00b7 Archers: ${total('archer') + total('musketeer')} \u00b7 Cavalry: ${total('horseman') + total('horseArcher') + total('knight')} \u00b7 Siege: ${total('cannon') + total('culverin') + total('ram')} \u00b7 Boats: ${total('boat') + total('warboat')} \u00b7 ` +
+    `Selected: ${count} \u00b7 Population: ${popUsed()}/${popCap()} \u00b7 Villagers: ${total('villager')} \u00b7 Soldiers: ${total('soldier') + total('halberdier')} \u00b7 Archers: ${total('archer') + total('musketeer')} \u00b7 Cavalry: ${total('horseman') + total('horseArcher') + total('knight')} \u00b7 Siege: ${total('cannon') + total('culverin') + total('ram')} \u00b7 Boats: ${total('boat') + total('warboat')} \u00b7 ` +
     `Houses: ${done('house')} \u00b7 Mills: ${done('mill')} \u00b7 Barracks: ${done('barracks')} \u00b7 Bears: ${bears.filter(b => !b.guard && !b.deer).length}`;
 
   for (const button of menu.children) {
@@ -11510,7 +11823,7 @@ function addMenuPictures() {
   const createUnit = { villager: createVillager, soldier: createSoldier, archer: createArcher, boat: createBoat,
     scout: createScout, horseman: createHorseman, horseArcher: createHorseArcher, cannon: createCannon, warboat: createWarBoat,
     culverin: createCulverin, ram: createRam, knight: createKnight, musketeer: createMusketeer, giant: createGiant,
-    discoverer: createDiscoverer };
+    discoverer: createDiscoverer, halberdier: createHalberdier };
   const unit = (type, upgrade) => {
     const model = createUnit[type](0, 0);
     units.splice(units.indexOf(model), 1);
@@ -12015,8 +12328,8 @@ const COMMANDS = {
 
   // The Discoverer, standing by the sleeping giant, gives him his meal
   feed(player, c) {
-    const site = sleeper();
-    if (!site || !wakerFor(player, unitsOf(player, c.units))) return;
+    const site = wakerFor(player, unitsOf(player, c.units));
+    if (!site) return;
     if (popUsed(player) + popCost('giant') > popCap(player)) return tell(player, `The giant needs ${popCost('giant')} population: build houses`);
     if (!pay(GIANT_COST, player)) return tell(player, `The giant wants ${costText(GIANT_COST)}`);
     site.done = true;
@@ -13004,10 +13317,12 @@ function damage(victim, attacker) {
   if (victim.half) return damageBuilding(victim, (attacker.siege ?? attacker.damage * (BUILDING_BITE[attacker.type] ?? 0.25)) * downhill);
   const hit = attacker.damage * downhill * matchup(attacker.type, victim.type);
   victim.hp -= Math.max(0.3, hit - armorOf(victim.type, attackKind(attacker.type)));
+  if (victim.type !== 'bear') victim.slowed = HIT_SLOW_TIME;     // people and their machines; not bears or guardians
   if (!attacker.half && attacker.group) {                // a shove away from whatever hit it; a kill sends it flying
     const here = victim.group.position, there = attacker.group.position;
     const away = Math.hypot(here.x - there.x, here.z - there.z) || 1;
-    const shove = attacker.type === 'cannon' ? (victim.hp <= 0 ? 0.6 : 0.45) / (victim.radius > 0.7 ? 2 : 1) : 0;   // only the cannon knocks people back
+    const heavy = attacker.type === 'cannon' || attacker.type === 'giant';   // only these knock people back
+    const shove = heavy ? (victim.hp <= 0 ? 0.6 : 0.45) / (victim.radius > 0.7 ? 2 : 1) : 0;
     here.x += (here.x - there.x) / away * shove;
     here.z += (here.z - there.z) / away * shove;
   }
@@ -13018,7 +13333,7 @@ function damage(victim, attacker) {
   }
   const provoked = victim.type === 'bear' ? !attacker.half && (!victim.guard || inLeash(victim, attacker))
     : !attacker.half && (attacker.type === 'bear' || isEnemy(victim, attacker)) &&
-      victim.damage && !victim.path.length && !victim.job;
+      victim.damage && victim.type !== 'villager' && !victim.path.length && !victim.job;       // villagers fight only when told to
   if (!victim.target && provoked) {
     victim.target = attacker;
     victim.auto = true;
@@ -13294,6 +13609,7 @@ function updateCombat(dt) {
   for (const v of [...units, ...bears]) {
     v.cooldown = Math.max(0, v.cooldown - dt);
     if (v.lock > 0) v.lock -= dt;
+    if (v.slowed > 0) v.slowed -= dt;
     v.fighting = false;
     if (v.windup > 0 && (v.windup -= dt) <= 0) strike(v);
     if (!v.target || v.hp <= 0 || !alive(v)) continue;
@@ -13365,6 +13681,61 @@ function goAround(v, nx, nz, overlap) {
   pos.x -= nz * way * overlap; pos.z += nx * way * overlap;
 }
 
+// Bodies are sorted into squares of ground, so each is compared only with those close by
+const CROWD_SQUARE = 2;
+function bumpCrowd(movers, dt) {
+  const squares = new Map(), at = v => Math.floor(v / CROWD_SQUARE);
+  let widest = 0;
+  movers.forEach((m, i) => {
+    const { x, z } = m.group.position, key = at(x) * 65536 + at(z);
+    const square = squares.get(key);
+    if (square) square.push(i);
+    else squares.set(key, [i]);
+    if (m.radius > widest) widest = m.radius;
+  });
+  for (let i = 0; i < movers.length; i++) {
+    const { x, z } = movers[i].group.position;
+    const reach = (movers[i].radius + widest) * 0.88 + 0.5;            // with room for the pushes made on the way through
+    for (let u = at(x - reach); u <= at(x + reach); u++) {
+      for (let v = at(z - reach); v <= at(z + reach); v++) {
+        for (const j of squares.get(u * 65536 + v) ?? []) if (j > i) bump(movers[i], movers[j], dt);
+      }
+    }
+  }
+}
+
+// Two bodies that overlap make room for each other
+const firm = m => m.fighting || (m.working && !m.path.length);
+function bump(first, second, dt) {
+  const a = first.group.position, b = second.group.position;
+  const dx = b.x - a.x, dz = b.z - a.z;
+  const d = Math.hypot(dx, dz);
+  const overlap = (first.radius + second.radius) * 0.88 - d;       // a little overlap is fine, as in a crowd
+  if (overlap <= 0) return;
+  if (first.farm && first.farm === second.farm) return;
+  const nx = d ? dx / d : 1, nz = d ? dz / d : 0;
+  if (firm(first) === firm(second)) {
+    const deep = d < (first.radius + second.radius) * 0.55;                        // nobody stands inside somebody else
+    const total = overlap * (deep ? 2 : first.fighting ? Math.min(1, dt * 1.5) : Math.min(1, dt * 12));      // otherwise a nudge, not a shove
+    const light = first.radius ** 2, heavy = second.radius ** 2;
+    const ga = total * heavy / (light + heavy), gb = total * light / (light + heavy);     // a gun gives way less than a person
+    a.x -= nx * ga; a.z -= nz * ga;
+    b.x += nx * gb; b.z += nz * gb;
+    if (first.path.length && second.path.length && Math.cos(first.group.rotation.y - second.group.rotation.y) < 0) {
+      a.x -= nz * ga; a.z += nx * ga;
+      b.x += nz * gb; b.z -= nx * gb;
+    }
+    for (const [who, at, push, sign] of [[first, a, ga, 1], [second, b, gb, -1]]) {      // people slide round a gun instead of pressing on it
+      const other = who === first ? second : first;
+      const next = who.path[0];
+      if (!next || other.radius < who.radius * 1.4) continue;
+      const way = Math.sign(-nz * sign * (next.x - at.x) + nx * sign * (next.y - at.z)) || 1;
+      at.x -= nz * sign * way * push * 1.5; at.z += nx * sign * way * push * 1.5;
+    }
+  } else if (firm(first)) goAround(second, nx, nz, overlap);
+  else goAround(first, -nx, -nz, overlap);
+}
+
 function updateVillagers(dt) {
   const movers = [...units, ...bears];
   for (const v of movers) {
@@ -13377,7 +13748,7 @@ function updateVillagers(dt) {
     // Bears stroll until something angers them
     const step = (v.deer ? (v.fleeing ? v.speed : DEER_WALK) : v.type === 'bear' && !v.guard && !v.target ? 1.5
       : isGun(v) ? (v.hitched ? Math.min(v.speed * GUN_HITCHED, (!v.target && v.groupSpeed) || Infinity) : v.speed * GUN_PUSH)
-      : v.target ? v.speed : v.groupSpeed ?? v.speed) * dt;
+      : v.target ? v.speed : v.groupSpeed ?? v.speed) * (v.slowed > 0 ? 1 - HIT_SLOW : 1) * dt;
 
     // Corners only need to be passed nearby, so a group does not fight over one point
     const passedCorner = v.path.length > 1 && dist < UNIT_RADIUS * 2.5 &&
@@ -13405,39 +13776,7 @@ function updateVillagers(dt) {
   }
 
   // Keep bodies from standing inside each other or a building
-  for (let i = 0; i < movers.length; i++) {
-    for (let j = i + 1; j < movers.length; j++) {
-      const a = movers[i].group.position, b = movers[j].group.position;
-      const dx = b.x - a.x, dz = b.z - a.z;
-      const d = Math.hypot(dx, dz);
-      const overlap = (movers[i].radius + movers[j].radius) * 0.88 - d;       // a little overlap is fine, as in a crowd
-      if (overlap <= 0) continue;
-      if (movers[i].farm && movers[i].farm === movers[j].farm) continue;
-      const nx = d ? dx / d : 1, nz = d ? dz / d : 0;
-      const first = movers[i], second = movers[j];
-      const firm = m => m.fighting || (m.working && !m.path.length);
-      if (firm(first) === firm(second)) {
-        const deep = d < (first.radius + second.radius) * 0.55;                        // nobody stands inside somebody else
-        const total = overlap * (deep ? 2 : first.fighting ? Math.min(1, dt * 1.5) : Math.min(1, dt * 12));      // otherwise a nudge, not a shove
-        const light = first.radius ** 2, heavy = second.radius ** 2;
-        const ga = total * heavy / (light + heavy), gb = total * light / (light + heavy);     // a gun gives way less than a person
-        a.x -= nx * ga; a.z -= nz * ga;
-        b.x += nx * gb; b.z += nz * gb;
-        if (first.path.length && second.path.length && Math.cos(first.group.rotation.y - second.group.rotation.y) < 0) {
-          a.x -= nz * ga; a.z += nx * ga;
-          b.x += nz * gb; b.z -= nx * gb;
-        }
-        for (const [who, at, push, sign] of [[first, a, ga, 1], [second, b, gb, -1]]) {      // people slide round a gun instead of pressing on it
-          const other = who === first ? second : first;
-          const next = who.path[0];
-          if (!next || other.radius < who.radius * 1.4) continue;
-          const way = Math.sign(-nz * sign * (next.x - at.x) + nx * sign * (next.y - at.z)) || 1;
-          at.x -= nz * sign * way * push * 1.5; at.z += nx * sign * way * push * 1.5;
-        }
-      } else if (firm(first)) goAround(second, nx, nz, overlap);
-      else goAround(first, -nx, -nz, overlap);
-    }
-  }
+  bumpCrowd(movers, dt);
   for (const v of movers) {
     const point = new THREE.Vector2(v.group.position.x, v.group.position.z);
     const p = v.water ? toWater(point) : pushOut(point, 0, sideOf(v));
@@ -13608,8 +13947,10 @@ function validateWorld() {
     const sizes = new Map();
     for (let i = 0; i < grid.areas.length; i++) if (grid.areas[i]) sizes.set(grid.areas[i], (sizes.get(grid.areas[i]) ?? 0) + 1);
     main = [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? main;
-    const targets = [...STARTS, ...nodes.filter(n => n.kind !== 'wood' && !n.fish), ...sites.filter(s => s.kind !== 'relic')];
-    const lost = targets.filter(t => !mainAt(t.x, t.z, t.side ? 6 : 3));
+    // villagers must be able to walk out from where they appear, below the town center
+    const doors = STARTS.map(s => ({ x: Math.round(s.x), z: Math.round(s.z + TC_SIZE / 2 + 4), reach: 1 }));
+    const targets = [...STARTS, ...doors, ...nodes.filter(n => n.kind !== 'wood' && !n.fish), ...sites.filter(s => s.kind !== 'relic')];
+    const lost = targets.filter(t => !mainAt(t.x, t.z, t.reach ?? (t.side ? 6 : 3)));
     if (!lost.length) return report;
     report.cut += lost.length;
     let carved = false;
@@ -13743,6 +14084,7 @@ async function startGame(setup) {
       for (let g = 0; g < 5; g++) spawn(g < 3 ? 'soldier' : 'archer', ...nearStart(start, -5 + g * 2.2, -16), player);
     }
   });
+  trimGiants([...starts.values()]);
   startCarts();
   started = true;
   fogged = setup.fog;
@@ -14115,7 +14457,7 @@ function think(brain) {
 // ---------- Online ----------
 // The host's browser runs the only real game. It sends everyone the state of the world,
 // and friends send back the same commands a local player gives.
-const NET_VERSION = 46;                          // both sides must run the same copy of the game
+const NET_VERSION = 47;                          // both sides must run the same copy of the game
 const GAME_ID = 'empire-of-age-';
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';      // nothing that looks like something else
 const SEND_EVERY = 1 / 15;
@@ -14846,8 +15188,7 @@ function behindRock(thing) {
 
 function outlineHidden() {
   if (!started || !rockMeshes.size) return;
-  const own = [...units, ...buildings].filter(thing => thing.owner === me && thing.group.parent && (!lowGraphics || behindRock(thing)) &&
-    (!glasses || middle.intersectsSphere(glassesBall.set(thing.group.position, thing.half ?? 1))));
+  const own = [...units, ...buildings].filter(thing => thing.owner === me && thing.group.parent && (!lowGraphics || behindRock(thing)));
   if (!own.length) return;
   for (const thing of own) {
     thing.group.traverse(part => {             // the models, not the discs and rings under them
@@ -14880,105 +15221,6 @@ function outlineHidden() {
   renderer.autoClear = true;
   renderer.info.autoReset = true;
 }
-
-// ---------- Glasses ----------
-// The whole screen gets the land and, for everything on it, one plain block: all the blocks in a single
-// draw call. Only the square in the middle is then drawn properly, and since the camera is narrowed to
-// that square, whatever lies outside it is not even sent to be drawn.
-const glassesBall = new THREE.Sphere();
-const stand = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), new THREE.MeshLambertMaterial(), 6000);
-stand.frustumCulled = false;
-const roughPass = new THREE.Scene();
-roughPass.matrixWorldAutoUpdate = false;                        // it only borrows what it draws
-roughPass.background = scene.background;
-const standSpot = new THREE.Object3D(), standColour = new THREE.Color(), middleMatrix = new THREE.Matrix4();
-const NODE_BLOCKS = { wood: [1.2, 2.2, 0x2f6b34], gold: [1, 0.8, 0xd9b030], metal: [1, 0.8, 0x8a93a0], food: [1, 0.7, 0xa03a4a] };
-
-function standIns() {
-  let count = 0;
-  const put = (x, z, w, h, d, colour) => {
-    if (count >= stand.instanceMatrix.count) return;
-    standSpot.position.set(x, heightAt(x, z), z);
-    standSpot.scale.set(w, h, d);
-    standSpot.updateMatrix();
-    stand.setMatrixAt(count, standSpot.matrix);
-    stand.setColorAt(count++, standColour.set(colour));
-  };
-  // shown as it is, or as last seen if the fog has closed over it
-  const known = item => item.group.visible || Boolean(memory.get(item));
-  for (const node of nodes) {
-    const look = !node.fish && NODE_BLOCKS[node.kind];
-    if (look && known(node)) put(node.x, node.z, look[0], look[1], look[0], look[2]);
-  }
-  for (const b of buildings) {
-    if (!known(b)) continue;
-    const wide = b.half * 1.6, low = b.type === 'bridge';
-    put(b.x, b.z, wide, low ? 0.3 : b.type === 'wall' ? 1.6 : 1.8, wide, b.owner.color);
-  }
-  for (const u of units) {
-    if (!u.group.visible) continue;
-    const { x, z } = u.group.position, big = u.mount || isGun(u) || u.type === 'ram' || u.water;
-    if (u.giant) { put(x, z, 2.4, 4.5, 2, u.selected ? 0xffffff : u.owner.color); continue; }
-    put(x, z, big ? 1.2 : 0.6, big ? 1.4 : 1.3, big ? 1.2 : 0.6, u.selected ? 0xffffff : u.owner.color);
-  }
-  for (const bear of bears) if (bear.group.visible) put(bear.group.position.x, bear.group.position.z, 1, 1, 1, 0x5a3a22);
-  stand.count = count;
-  stand.instanceMatrix.needsUpdate = true;
-  if (stand.instanceColor) stand.instanceColor.needsUpdate = true;
-}
-
-function drawThroughGlasses() {
-  updateDiscs();
-  updateInstances();
-  const on = glasses && started && !gallery && !lab;
-  document.getElementById('glassesFrame').hidden = !on;
-  renderer.info.autoReset = !on;                    // the meter counts both drawings
-  if (!on) {
-    renderer.render(scene, camera);
-    return;
-  }
-  renderer.info.reset();
-  if (glasses === 2) renderer.clear();              // black glasses: nothing at all round the square
-  else drawRoughly();
-  drawMiddle();
-}
-
-function drawRoughly() {
-  standIns();
-  const tufts = scenery.filter(item => item.mesh.visible);
-  for (const { mesh } of tufts) mesh.visible = false;
-  roughPass.children = [skyLight, sun, ground, heartLand, ...riverMeshes, ...[...grown.values()].map(area => area.group),
-    stand, ghost, marker, rallyFlag];
-  const shadows = renderer.shadowMap.autoUpdate;
-  renderer.shadowMap.autoUpdate = false;
-  renderer.render(roughPass, camera);
-  renderer.shadowMap.autoUpdate = shadows;
-  for (const { mesh } of tufts) mesh.visible = true;
-}
-
-function drawMiddle() {
-  const side = Math.round(innerHeight * GLASSES_SIZE), x = Math.round((innerWidth - side) / 2), top = Math.round((innerHeight - side) / 2);
-  camera.setViewOffset(innerWidth, innerHeight, x, top, side, side);
-  middle.setFromProjectionMatrix(middleMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-  renderer.setViewport(x, innerHeight - top - side, side, side);
-  renderer.setScissor(x, innerHeight - top - side, side, side);
-  renderer.setScissorTest(true);
-  renderer.render(scene, camera);
-  renderer.setScissorTest(false);
-  renderer.setViewport(0, 0, innerWidth, innerHeight);
-  camera.clearViewOffset();
-}
-
-function showGlassesChoice() {
-  document.getElementById('glassesButton').textContent = `Glasses: ${GLASSES_NAMES[glasses]}`;
-}
-document.getElementById('glassesButton').addEventListener('click', e => {
-  e.target.blur();
-  glasses = (glasses + 1) % GLASSES_NAMES.length;
-  try { localStorage.setItem(GLASSES, String(glasses)); } catch { /* private windows may refuse */ }
-  showGlassesChoice();
-});
-showGlassesChoice();
 
 // ---------- Lower graphics ----------
 function applyGraphics() {
@@ -15082,8 +15324,8 @@ function openGallery() {
   });
   dressSamples();
   // three villagers and the Discoverer, standing by
-  const folk = { villager: createVillager, discoverer: createDiscoverer, soldier: createSoldier, archer: createArcher, musketeer: createMusketeer };
-  gallery.people = ['villager', 'discoverer', 'soldier', 'archer', 'musketeer'].map((type, i) => {
+  const folk = { villager: createVillager, discoverer: createDiscoverer, soldier: createSoldier, halberdier: createHalberdier, archer: createArcher, musketeer: createMusketeer };
+  gallery.people = ['villager', 'discoverer', 'soldier', 'halberdier', 'archer', 'musketeer'].map((type, i) => {
     const model = folk[type](-46 + i * 1.9, -56.5);
     units.splice(units.indexOf(model), 1);
     voxelPerson(model);
@@ -15219,7 +15461,7 @@ function updateGallery(dt) {
 // Two armies of any troops, on flat ground, with the real fighting rules. Everything is the game's own code:
 // the armies are given the same orders a player gives.
 let lab = null;
-const LAB_UNITS = ['soldier', 'archer', 'horseman', 'horseArcher', 'knight', 'musketeer', 'cannon', 'culverin', 'ram'];
+const LAB_UNITS = ['soldier', 'halberdier', 'archer', 'horseman', 'horseArcher', 'knight', 'musketeer', 'cannon', 'culverin', 'ram'];
 const LAB_SIDES = ['Blue', 'Red'];
 
 function openLab() {
@@ -15424,7 +15666,9 @@ renderer.setAnimationLoop(() => {
   updateLab(step);
   updateLight();
   lap('light');
-  drawThroughGlasses();
+  updateDiscs();
+  updateInstances();
+  renderer.render(scene, camera);
   outlineHidden();
   lap('draw');
 });

@@ -405,8 +405,8 @@ const COMMANDS = {
 
   // The Discoverer, standing by the sleeping giant, gives him his meal
   feed(player, c) {
-    const site = sleeper();
-    if (!site || !wakerFor(player, unitsOf(player, c.units))) return;
+    const site = wakerFor(player, unitsOf(player, c.units));
+    if (!site) return;
     if (popUsed(player) + popCost('giant') > popCap(player)) return tell(player, `The giant needs ${popCost('giant')} population: build houses`);
     if (!pay(GIANT_COST, player)) return tell(player, `The giant wants ${costText(GIANT_COST)}`);
     site.done = true;

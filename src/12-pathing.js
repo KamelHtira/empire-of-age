@@ -95,10 +95,16 @@ const walkable = (x, z, side) => clear(x, z, 0, side);
 
 // Does the straight line from a to b cross a building or water?
 function isBlocked(a, b, side = null) {
-  const steps = Math.ceil(a.distanceTo(b) / 0.3);
+  const steps = Math.ceil(a.distanceTo(b) / 0.3), grid = navGrids[`${side}`], half = MAP_SIZE / 2;
   for (let i = 1; i < steps; i++) {
-    const t = i / steps;
-    if (!walkable(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, side)) return true;
+    const t = i / steps, x = a.x + (b.x - a.x) * t, z = a.y + (b.y - a.y) * t;
+    if (grid) {                                  // open squares all round the point: no need to look closer
+      const u = Math.floor(x + half), v = Math.floor(z + half), at = v * CELLS + u;
+      // (water is still asked for: a bank can bend, or a side stream slip, between four open squares)
+      if (u >= 0 && v >= 0 && u < CELLS - 1 && v < CELLS - 1 && grid[at] && grid[at + 1] && grid[at + CELLS] && grid[at + CELLS + 1] &&
+        dry(x, z)) continue;
+    }
+    if (!walkable(x, z, side)) return true;
   }
   return false;
 }
@@ -173,6 +179,63 @@ function buildNavGrid(side) {
   return navGrid;
 }
 
+// A felled tree only opens ground, so the maps are patched where it stood instead of drawn afresh
+function treeFelled(tree) {
+  if (!treeGrid || treeGrid.length !== CELLS * CELLS) { navGrids = {}; return; }
+  const half = MAP_SIZE / 2, near = nodes.filter(n => n.kind === 'wood' && Math.abs(n.x - tree.x) <= 3 && Math.abs(n.z - tree.z) <= 3);
+  const freed = [];
+  for (let z = Math.ceil(tree.z - TREE_BLOCK); z <= tree.z + TREE_BLOCK; z++) {
+    for (let x = Math.ceil(tree.x - TREE_BLOCK); x <= tree.x + TREE_BLOCK; x++) {
+      const i = x + half, j = z + half, at = j * CELLS + i;
+      if (i < 1 || j < 1 || i >= CELLS - 1 || j >= CELLS - 1 || !treeGrid[at] || near.some(n => Math.hypot(x - n.x, z - n.z) <= TREE_BLOCK)) continue;
+      treeGrid[at] = 0;
+      freed.push([at, x, z]);
+    }
+  }
+  if (!freed.length) return;
+  for (const key of Object.keys(navGrids)) {
+    const grid = navGrids[key], side = key === 'bear' ? 'bear' : key === 'null' ? null : Number(key);
+    let waiting = freed.filter(([at, x, z]) => !grid[at] && walkable(x, z, side)).map(([at]) => at);
+    for (const at of waiting) grid[at] = 1;
+    joinAreas(grid, waiting);
+    if (grid.regions) openInRegions(grid, waiting);
+    grid.routes.length = 0;
+  }
+}
+
+// Each patch of newly opened squares takes the number of the area it touches; areas it joins take the biggest one's.
+// Only the smaller areas are walked to be renumbered, so a pocket in a forest costs next to nothing.
+function joinAreas(grid, opened) {
+  const { areas } = grid, pending = new Set(opened);
+  if (!grid.sizes) {                                       // counted the first time a map is patched
+    grid.sizes = [];
+    for (const area of areas) if (area) grid.sizes[area] = (grid.sizes[area] ?? 0) + 1;
+  }
+  const sizes = grid.sizes, around = at => [at - 1, at + 1, at - CELLS, at + CELLS];
+  for (const seed of opened) {
+    if (!pending.delete(seed)) continue;
+    const patch = [seed], touched = new Map();             // area -> one square of it
+    for (let i = 0; i < patch.length; i++) {
+      for (const next of around(patch[i])) {
+        if (pending.delete(next)) patch.push(next);
+        else if (areas[next]) touched.set(areas[next], next);
+      }
+    }
+    const [keep = Math.max(1, sizes.length), ...others] = [...touched.keys()].sort((a, b) => sizes[b] - sizes[a]);
+    for (const at of patch) areas[at] = keep;
+    sizes[keep] = (sizes[keep] ?? 0) + patch.length;
+    for (const other of others) {
+      const todo = [touched.get(other)];
+      areas[todo[0]] = keep;
+      while (todo.length) {
+        for (const next of around(todo.pop())) if (areas[next] === other) { areas[next] = keep; todo.push(next); }
+      }
+      sizes[keep] += sizes[other];
+      sizes[other] = 0;
+    }
+  }
+}
+
 // Gives every connected stretch of open ground its own number
 function areasOf(navGrid) {
   const areas = new Int32Array(navGrid.length), todo = new Int32Array(navGrid.length);
@@ -181,13 +244,16 @@ function areasOf(navGrid) {
     if (!navGrid[seed] || areas[seed]) continue;
     areas[seed] = ++count;
     todo[0] = seed;
-    for (let size = 1; size;) {
+    let size = 1;
+    const take = next => {
+      if (navGrid[next] && !areas[next]) { areas[next] = count; todo[size++] = next; }
+    };
+    while (size) {
       const at = todo[--size], x = at % CELLS;
-      for (const next of [x > 0 ? at - 1 : -1, x < CELLS - 1 ? at + 1 : -1, at - CELLS, at + CELLS]) {
-        if (next < 0 || next >= navGrid.length || !navGrid[next] || areas[next]) continue;
-        areas[next] = count;
-        todo[size++] = next;
-      }
+      if (x > 0) take(at - 1);
+      if (x < CELLS - 1) take(at + 1);
+      if (at >= CELLS) take(at - CELLS);
+      if (at + CELLS < navGrid.length) take(at + CELLS);
     }
   }
   return areas;
@@ -207,6 +273,174 @@ function sharedRoute(navGrid, start, goal, side) {
 }
 
 let pathCut = false;       // did the last path asked for stop short of its goal?
+let pathEager = 1.2;       // above 1 the search leans toward the goal: far fewer squares, a route a little longer at worst
+
+// Smallest estimate on top
+function heapPush(heap, item) {
+  let i = heap.push(item) - 1;
+  for (let up; i > 0 && heap[up = (i - 1) >> 1][0] > item[0]; i = up) heap[i] = heap[up];
+  heap[i] = item;
+}
+function heapPop(heap) {
+  const top = heap[0], item = heap.pop();
+  if (heap.length) {
+    let i = 0;
+    for (let child; (child = i * 2 + 1) < heap.length; i = child) {
+      if (child + 1 < heap.length && heap[child + 1][0] < heap[child][0]) child++;
+      if (heap[child][0] >= item[0]) break;
+      heap[i] = heap[child];
+    }
+    heap[i] = item;
+  }
+  return top;
+}
+
+// ---------- Regions ----------
+// The map is cut into blocks, and each block into the pieces of open ground inside it. A long walk is first
+// planned from piece to piece, a few thousand of them, and the search over squares then stays along that way.
+const REGION = 16;
+let regionFar = 60;        // walks longer than this many squares are planned by region first
+
+function regionsOf(grid) {
+  const of = new Int32Array(grid.length).fill(-1), todo = new Int32Array(REGION * REGION), middle = [], links = [];
+  for (let z0 = 0; z0 < CELLS; z0 += REGION) {
+    for (let x0 = 0; x0 < CELLS; x0 += REGION) {
+      const x1 = Math.min(CELLS, x0 + REGION), z1 = Math.min(CELLS, z0 + REGION);
+      for (let z = z0; z < z1; z++) {
+        for (let x = x0; x < x1; x++) {
+          const seed = z * CELLS + x;
+          if (!grid[seed] || of[seed] >= 0) continue;
+          const id = links.length;
+          links.push(new Set());
+          of[seed] = id;
+          todo[0] = seed;
+          let size = 1, sumX = 0, sumZ = 0, count = 0;
+          const take = next => {
+            if (grid[next] && of[next] < 0) { of[next] = id; todo[size++] = next; }
+          };
+          while (size) {
+            const at = todo[--size], cx = at % CELLS, cz = (at - cx) / CELLS;
+            sumX += cx; sumZ += cz; count++;
+            if (cx > x0) take(at - 1);
+            if (cx < x1 - 1) take(at + 1);
+            if (cz > z0) take(at - CELLS);
+            if (cz < z1 - 1) take(at + CELLS);
+          }
+          middle.push([sumX / count, sumZ / count]);
+        }
+      }
+    }
+  }
+  // pieces that touch across a block's edge are neighbours
+  const join = (at, next) => {
+    if (of[at] >= 0 && of[next] >= 0) { links[of[at]].add(of[next]); links[of[next]].add(of[at]); }
+  };
+  for (let z = 0; z < CELLS; z++) for (let x = REGION - 1; x < CELLS - 1; x += REGION) join(z * CELLS + x, z * CELLS + x + 1);
+  for (let z = REGION - 1; z < CELLS - 1; z += REGION) for (let x = 0; x < CELLS; x++) join(z * CELLS + x, (z + 1) * CELLS + x);
+  return { of, middle, links };
+}
+
+// Newly opened squares join a piece beside them in their own block, and make neighbours of whatever they now touch
+function openInRegions(grid, opened) {
+  const { of, links, middle } = grid.regions;
+  const block = at => `${Math.floor(at % CELLS / REGION)},${Math.floor(at / CELLS / REGION)}`;
+  let waiting = [...opened];
+  while (waiting.length) {
+    const before = waiting.length;
+    waiting = waiting.filter(at => {
+      const host = [at - 1, at + 1, at - CELLS, at + CELLS].find(next => of[next] >= 0 && block(next) === block(at));
+      if (host === undefined) return true;
+      of[at] = of[host];
+      return false;
+    });
+    if (waiting.length < before) continue;
+    const at = waiting.shift();                        // nothing beside it in this block: it starts a piece of its own
+    of[at] = links.length;
+    links.push(new Set());
+    middle.push([at % CELLS, Math.floor(at / CELLS)]);
+  }
+  for (const at of opened) {
+    for (const next of [at - 1, at + 1, at - CELLS, at + CELLS]) {
+      if (of[next] >= 0 && of[next] !== of[at]) { links[of[at]].add(of[next]); links[of[next]].add(of[at]); }
+    }
+  }
+}
+
+// The pieces a walk should pass through, and those beside them: the search over squares looks nowhere else
+function corridor(grid, first, last) {
+  const { of, middle, links } = grid.regions ??= regionsOf(grid);
+  const a = of[first], b = of[last] >= 0 ? of[last] : [last - 1, last + 1, last - CELLS, last + CELLS].map(at => of[at]).find(id => id >= 0);
+  if (!(a >= 0) || b === undefined) return null;
+  const apart = (i, j) => Math.hypot(middle[i][0] - middle[j][0], middle[i][1] - middle[j][1]);
+  const cost = new Map([[a, 0]]), from = new Map(), done = new Set(), heap = [[apart(a, b), a]];
+  while (heap.length) {
+    const [, now] = heapPop(heap);
+    if (now === b) break;
+    if (done.has(now)) continue;
+    done.add(now);
+    for (const next of links[now]) {
+      const total = cost.get(now) + apart(now, next);
+      if (total >= (cost.get(next) ?? Infinity)) continue;
+      cost.set(next, total);
+      from.set(next, now);
+      heapPush(heap, [total + apart(next, b), next]);
+    }
+  }
+  if (a !== b && !from.has(b)) return null;
+  const allowed = new Uint8Array(links.length);
+  for (let i = b; i !== undefined; i = from.get(i)) {
+    allowed[i] = 1;
+    for (const next of links[i]) allowed[next] = 1;
+  }
+  return { of, allowed };
+}
+
+// A* over the squares, only inside `within` when given. The working lists are kept and only the used squares wiped.
+let searchCost = new Float64Array(0), searchFrom = null, searchDone = null;
+function searchCells(navGrid, first, last, within) {
+  if (searchCost.length !== navGrid.length) {
+    searchCost = new Float64Array(navGrid.length).fill(Infinity);     // 32-bit rounding made it redo squares
+    searchFrom = new Int32Array(navGrid.length).fill(-1);
+    searchDone = new Uint8Array(navGrid.length);
+  }
+  const cost = searchCost, from = searchFrom, done = searchDone, touched = [first], heap = [[0, first]];
+  const guess = i => {                                              // the walk over open squares, straight and diagonal
+    const dx = Math.abs(i % CELLS - last % CELLS), dz = Math.abs(Math.floor(i / CELLS) - Math.floor(last / CELLS));
+    return dx + dz - 0.586 * Math.min(dx, dz);
+  };
+  const open = (x, z) => {
+    if (x < 0 || z < 0 || x >= CELLS || z >= CELLS) return false;
+    const at = z * CELLS + x;
+    return at === last || Boolean(navGrid[at]) && (!within || within.allowed[within.of[at]] === 1);
+  };
+  cost[first] = 0;
+  let closest = first;
+  while (heap.length) {
+    const [, current] = heapPop(heap);
+    if (done[current]) continue;
+    done[current] = 1;
+    if (guess(current) < guess(closest)) closest = current;
+    if (current === last) break;
+    const x = current % CELLS, z = Math.floor(current / CELLS);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if ((!dx && !dz) || !open(x + dx, z + dz)) continue;
+        if (dx && dz && (!open(x + dx, z) || !open(x, z + dz))) continue;   // no corner cutting
+        const next = (z + dz) * CELLS + x + dx;
+        const total = cost[current] + (dx && dz ? Math.SQRT2 : 1);
+        if (total >= cost[next]) continue;
+        if (cost[next] === Infinity) touched.push(next);
+        cost[next] = total;
+        from[next] = current;
+        heapPush(heap, [total + pathEager * guess(next), next]);
+      }
+    }
+  }
+  const reached = from[last] !== -1, chain = [];
+  for (let i = reached ? from[last] : closest; i !== -1 && i !== first; i = from[i]) chain.push(i);
+  for (const i of touched) { cost[i] = Infinity; from[i] = -1; done[i] = 0; }
+  return { reached, closest, chain: chain.reverse() };
+}
 
 // A* over the grid, then cut the zigzags out of the result
 function findPath(start, goal, side = null) {
@@ -223,7 +457,8 @@ function findPath(start, goal, side = null) {
   let last = cell(goal.y) * CELLS + cell(goal.x);
   // Cut off (the other bank, say): head for the closest spot that can be reached
   const home = navGrid.areas[first];
-  if (home && ![-CELLS - 1, -CELLS, -CELLS + 1, -1, 0, 1, CELLS - 1, CELLS, CELLS + 1].some(d => navGrid.areas[last + d] === home)) {
+  // only a straight neighbour can lead in: counting corners sent the search over the whole map for nothing
+  if (home && ![-CELLS, -1, 0, 1, CELLS].some(d => navGrid.areas[last + d] === home)) {
     const gx = last % CELLS, gz = Math.floor(last / CELLS);
     let nearest = Infinity;
     for (let i = 0; i < navGrid.length; i++) {
@@ -235,70 +470,31 @@ function findPath(start, goal, side = null) {
     cut = pathCut = true;
     if (last === first) return [goal];
   }
-  const cost = new Float64Array(CELLS * CELLS).fill(Infinity);      // 32-bit rounding made it redo squares
-  const done = new Uint8Array(CELLS * CELLS);
-  const from = new Int32Array(CELLS * CELLS).fill(-1);
-  const guess = i => Math.hypot(i % CELLS - last % CELLS, Math.floor(i / CELLS) - Math.floor(last / CELLS));
-
-  // Smallest estimate on top
-  const heap = [[0, first]];
-  const push = item => {
-    let i = heap.push(item) - 1;
-    for (let up; i > 0 && heap[up = (i - 1) >> 1][0] > item[0]; i = up) heap[i] = heap[up];
-    heap[i] = item;
-  };
-  const pop = () => {
-    const top = heap[0], item = heap.pop();
-    if (heap.length) {
-      let i = 0;
-      for (let child; (child = i * 2 + 1) < heap.length; i = child) {
-        if (child + 1 < heap.length && heap[child + 1][0] < heap[child][0]) child++;
-        if (heap[child][0] >= item[0]) break;
-        heap[i] = heap[child];
-      }
-      heap[i] = item;
-    }
-    return top;
-  };
-
-  cost[first] = 0;
-  const open = (x, z) => x >= 0 && z >= 0 && x < CELLS && z < CELLS &&
-    (navGrid[z * CELLS + x] || z * CELLS + x === last);
-  let closest = first;
-  while (heap.length) {
-    const [, current] = pop();
-    if (done[current]) continue;
-    done[current] = 1;
-    if (guess(current) < guess(closest)) closest = current;
-    if (current === last) break;
-    const x = current % CELLS, z = Math.floor(current / CELLS);
-    for (let dz = -1; dz <= 1; dz++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        if ((!dx && !dz) || !open(x + dx, z + dz)) continue;
-        if (dx && dz && (!open(x + dx, z) || !open(x, z + dz))) continue;   // no corner cutting
-        const next = (z + dz) * CELLS + x + dx;
-        const total = cost[current] + (dx && dz ? Math.SQRT2 : 1);
-        if (total >= cost[next]) continue;
-        cost[next] = total;
-        from[next] = current;
-        push([total + guess(next), next]);
-      }
-    }
-  }
-  const reached = from[last] !== -1;
+  const gap = Math.hypot(last % CELLS - first % CELLS, Math.floor(last / CELLS) - Math.floor(first / CELLS));
+  const within = gap > regionFar ? corridor(navGrid, first, last) : null;
+  let found = searchCells(navGrid, first, last, within);
+  if (!found.reached && within) found = searchCells(navGrid, first, last, null);
+  const { reached, closest, chain } = found;
   if (!reached && first !== last) pathCut = true;
   if (!reached && closest === first) return [goal];
 
-  const points = reached ? [goal] : [];
-  for (let i = reached ? from[last] : closest; i !== -1 && i !== first; i = from[i]) {
-    points.unshift(new THREE.Vector2(i % CELLS - MAP_SIZE / 2, Math.floor(i / CELLS) - MAP_SIZE / 2));
-  }
-  // Keep only the points where the route actually has to turn
+  const points = chain.map(i => new THREE.Vector2(i % CELLS - MAP_SIZE / 2, Math.floor(i / CELLS) - MAP_SIZE / 2));
+  if (reached) points.push(goal);
+  // Keep only the points where the route actually has to turn: from each corner reach for the farthest point in
+  // sight, looking in doubling steps and then halving in, so a long straight is not tried one square at a time
   const path = [];
   let here = start;
   for (let i = 0; i < points.length;) {
-    let far = i;
-    while (far + 1 < points.length && far - i < 48 && !isBlocked(here, points[far + 1], side)) far++;
+    let far = i, step = 1, wall = Math.min(points.length, i + 49);
+    while (far + step < wall) {
+      if (isBlocked(here, points[far + step], side)) wall = far + step;
+      else { far += step; step *= 2; }
+    }
+    while (wall - far > 1) {
+      const mid = (far + wall) >> 1;
+      if (isBlocked(here, points[mid], side)) wall = mid;
+      else far = mid;
+    }
     here = points[far];
     path.push(here);
     i = far + 1;

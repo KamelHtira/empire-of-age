@@ -64,8 +64,7 @@ function behindRock(thing) {
 
 function outlineHidden() {
   if (!started || !rockMeshes.size) return;
-  const own = [...units, ...buildings].filter(thing => thing.owner === me && thing.group.parent && (!lowGraphics || behindRock(thing)) &&
-    (!glasses || middle.intersectsSphere(glassesBall.set(thing.group.position, thing.half ?? 1))));
+  const own = [...units, ...buildings].filter(thing => thing.owner === me && thing.group.parent && (!lowGraphics || behindRock(thing)));
   if (!own.length) return;
   for (const thing of own) {
     thing.group.traverse(part => {             // the models, not the discs and rings under them
@@ -98,105 +97,6 @@ function outlineHidden() {
   renderer.autoClear = true;
   renderer.info.autoReset = true;
 }
-
-// ---------- Glasses ----------
-// The whole screen gets the land and, for everything on it, one plain block: all the blocks in a single
-// draw call. Only the square in the middle is then drawn properly, and since the camera is narrowed to
-// that square, whatever lies outside it is not even sent to be drawn.
-const glassesBall = new THREE.Sphere();
-const stand = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), new THREE.MeshLambertMaterial(), 6000);
-stand.frustumCulled = false;
-const roughPass = new THREE.Scene();
-roughPass.matrixWorldAutoUpdate = false;                        // it only borrows what it draws
-roughPass.background = scene.background;
-const standSpot = new THREE.Object3D(), standColour = new THREE.Color(), middleMatrix = new THREE.Matrix4();
-const NODE_BLOCKS = { wood: [1.2, 2.2, 0x2f6b34], gold: [1, 0.8, 0xd9b030], metal: [1, 0.8, 0x8a93a0], food: [1, 0.7, 0xa03a4a] };
-
-function standIns() {
-  let count = 0;
-  const put = (x, z, w, h, d, colour) => {
-    if (count >= stand.instanceMatrix.count) return;
-    standSpot.position.set(x, heightAt(x, z), z);
-    standSpot.scale.set(w, h, d);
-    standSpot.updateMatrix();
-    stand.setMatrixAt(count, standSpot.matrix);
-    stand.setColorAt(count++, standColour.set(colour));
-  };
-  // shown as it is, or as last seen if the fog has closed over it
-  const known = item => item.group.visible || Boolean(memory.get(item));
-  for (const node of nodes) {
-    const look = !node.fish && NODE_BLOCKS[node.kind];
-    if (look && known(node)) put(node.x, node.z, look[0], look[1], look[0], look[2]);
-  }
-  for (const b of buildings) {
-    if (!known(b)) continue;
-    const wide = b.half * 1.6, low = b.type === 'bridge';
-    put(b.x, b.z, wide, low ? 0.3 : b.type === 'wall' ? 1.6 : 1.8, wide, b.owner.color);
-  }
-  for (const u of units) {
-    if (!u.group.visible) continue;
-    const { x, z } = u.group.position, big = u.mount || isGun(u) || u.type === 'ram' || u.water;
-    if (u.giant) { put(x, z, 2.4, 4.5, 2, u.selected ? 0xffffff : u.owner.color); continue; }
-    put(x, z, big ? 1.2 : 0.6, big ? 1.4 : 1.3, big ? 1.2 : 0.6, u.selected ? 0xffffff : u.owner.color);
-  }
-  for (const bear of bears) if (bear.group.visible) put(bear.group.position.x, bear.group.position.z, 1, 1, 1, 0x5a3a22);
-  stand.count = count;
-  stand.instanceMatrix.needsUpdate = true;
-  if (stand.instanceColor) stand.instanceColor.needsUpdate = true;
-}
-
-function drawThroughGlasses() {
-  updateDiscs();
-  updateInstances();
-  const on = glasses && started && !gallery && !lab;
-  document.getElementById('glassesFrame').hidden = !on;
-  renderer.info.autoReset = !on;                    // the meter counts both drawings
-  if (!on) {
-    renderer.render(scene, camera);
-    return;
-  }
-  renderer.info.reset();
-  if (glasses === 2) renderer.clear();              // black glasses: nothing at all round the square
-  else drawRoughly();
-  drawMiddle();
-}
-
-function drawRoughly() {
-  standIns();
-  const tufts = scenery.filter(item => item.mesh.visible);
-  for (const { mesh } of tufts) mesh.visible = false;
-  roughPass.children = [skyLight, sun, ground, heartLand, ...riverMeshes, ...[...grown.values()].map(area => area.group),
-    stand, ghost, marker, rallyFlag];
-  const shadows = renderer.shadowMap.autoUpdate;
-  renderer.shadowMap.autoUpdate = false;
-  renderer.render(roughPass, camera);
-  renderer.shadowMap.autoUpdate = shadows;
-  for (const { mesh } of tufts) mesh.visible = true;
-}
-
-function drawMiddle() {
-  const side = Math.round(innerHeight * GLASSES_SIZE), x = Math.round((innerWidth - side) / 2), top = Math.round((innerHeight - side) / 2);
-  camera.setViewOffset(innerWidth, innerHeight, x, top, side, side);
-  middle.setFromProjectionMatrix(middleMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-  renderer.setViewport(x, innerHeight - top - side, side, side);
-  renderer.setScissor(x, innerHeight - top - side, side, side);
-  renderer.setScissorTest(true);
-  renderer.render(scene, camera);
-  renderer.setScissorTest(false);
-  renderer.setViewport(0, 0, innerWidth, innerHeight);
-  camera.clearViewOffset();
-}
-
-function showGlassesChoice() {
-  document.getElementById('glassesButton').textContent = `Glasses: ${GLASSES_NAMES[glasses]}`;
-}
-document.getElementById('glassesButton').addEventListener('click', e => {
-  e.target.blur();
-  glasses = (glasses + 1) % GLASSES_NAMES.length;
-  try { localStorage.setItem(GLASSES, String(glasses)); } catch { /* private windows may refuse */ }
-  showGlassesChoice();
-});
-showGlassesChoice();
 
 // ---------- Lower graphics ----------
 function applyGraphics() {
@@ -300,8 +200,8 @@ function openGallery() {
   });
   dressSamples();
   // three villagers and the Discoverer, standing by
-  const folk = { villager: createVillager, discoverer: createDiscoverer, soldier: createSoldier, archer: createArcher, musketeer: createMusketeer };
-  gallery.people = ['villager', 'discoverer', 'soldier', 'archer', 'musketeer'].map((type, i) => {
+  const folk = { villager: createVillager, discoverer: createDiscoverer, soldier: createSoldier, halberdier: createHalberdier, archer: createArcher, musketeer: createMusketeer };
+  gallery.people = ['villager', 'discoverer', 'soldier', 'halberdier', 'archer', 'musketeer'].map((type, i) => {
     const model = folk[type](-46 + i * 1.9, -56.5);
     units.splice(units.indexOf(model), 1);
     voxelPerson(model);
@@ -437,7 +337,7 @@ function updateGallery(dt) {
 // Two armies of any troops, on flat ground, with the real fighting rules. Everything is the game's own code:
 // the armies are given the same orders a player gives.
 let lab = null;
-const LAB_UNITS = ['soldier', 'archer', 'horseman', 'horseArcher', 'knight', 'musketeer', 'cannon', 'culverin', 'ram'];
+const LAB_UNITS = ['soldier', 'halberdier', 'archer', 'horseman', 'horseArcher', 'knight', 'musketeer', 'cannon', 'culverin', 'ram'];
 const LAB_SIDES = ['Blue', 'Red'];
 
 function openLab() {
@@ -642,7 +542,9 @@ renderer.setAnimationLoop(() => {
   updateLab(step);
   updateLight();
   lap('light');
-  drawThroughGlasses();
+  updateDiscs();
+  updateInstances();
+  renderer.render(scene, camera);
   outlineHidden();
   lap('draw');
 });

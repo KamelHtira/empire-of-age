@@ -287,7 +287,7 @@ const onHigh = o => heightAt(o.group.position.x, o.group.position.z) > HILL_HEIG
 // Archers, guns and the like shoot farther and harder from the top of a hill
 const HILL_SHOOTER = 1.1;
 const shooterBonus = u => u.range && u.group && !u.half && onHigh(u) ? HILL_SHOOTER : 1;
-const rangeOf = u => u.range ? Math.round(u.range * shooterBonus(u) * 10) / 10 : u.type === 'villager' && u.target?.deer ? HUNT_RANGE : undefined;
+const rangeOf = u => u.type === 'villager' && u.target?.deer ? HUNT_RANGE : u.range ? Math.round(u.range * shooterBonus(u) * 10) / 10 : undefined;
 // Up on a wall, as opposed to merely on a hill
 
 // The road runs east to west, north and south of the middle, winding a little
@@ -585,6 +585,19 @@ function shapeLand(wanted) {
   drawCliffs(heartLand);
 }
 
+// Round every town the ground is open, and farther on the camera's side (below the town on screen)
+const townYard = (x, z) => STARTS.some(s => Math.hypot(x - s.x, z - s.z) < 16 || (z > s.z && z - s.z < 22 && Math.abs(x - s.x) < 14));
+// Nothing tall close by, nor anywhere in front of a town, where it would hide it from the camera
+const noRock = (x, z) => STARTS.some(s => Math.hypot(x - s.x, z - s.z) < 16 || (z > s.z && z - s.z < 32 && Math.abs(x - s.x) < 18));
+// A winding way, 8 wide, from every town to the middle of the map stays free of forest, so armies are not stuck
+function townLane(x, z) {
+  const mx = STARTS.reduce((sum, s) => sum + s.x, 0) / STARTS.length, mz = STARTS.reduce((sum, s) => sum + s.z, 0) / STARTS.length;
+  return STARTS.some(s => {
+    const ax = mx - s.x, az = mz - s.z, t = THREE.MathUtils.clamp(((x - s.x) * ax + (z - s.z) * az) / (ax * ax + az * az || 1), 0, 1);
+    return Math.hypot(x - s.x - ax * t + Math.sin(t * 9) * 3, z - s.z - az * t) < 4;
+  });
+}
+
 // What each town starts with, as places in the world: mountains and forests keep off them
 function engineSpots() {
   const offsets = [[9, -7], [-22, 26], [27, -30], [-6, -26], [14, 26], [-30, 8],
@@ -603,7 +616,7 @@ function generateLand() {
   const index = (i, j) => j * LAND_CELLS + i;
   const wild = (x, z) => Math.abs(x - riverX(z)) < RIVER_HALF + 7 || roadGap(x, z) < 6 ||
     posts.some(([px, pz]) => Math.hypot(x - px, z - pz) < 9) || spots.some(([px, pz]) => Math.hypot(x - px, z - pz) < 9);
-  const keep = (x, z) => wild(x, z) || STARTS.some(s => Math.hypot(x - s.x, z - s.z) < home);
+  const keep = (x, z) => wild(x, z) || noRock(x, z) || STARTS.some(s => Math.hypot(x - s.x, z - s.z) < home);
   const near = new Uint8Array(LAND_CELLS * LAND_CELLS);            // squares a mountain or lake leaves alone, round a hill
   const inHeart = (x, z) => Math.abs(x) < half - 3 && Math.abs(z) < half - 3;
 
@@ -651,7 +664,7 @@ function generateLand() {
   const blob = (kind, cx, cz, radius, tag) => {
     for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
       const [x, z] = centre(i + lo, j + lo);
-      if (Math.hypot(x - cx, z - cz) < radius * (0.85 + noise(x, z, 6, salt + tag) * 0.4) && free(i + lo, j + lo) && !wild(x, z)) landGrid[index(i + lo, j + lo)] = kind;
+      if (Math.hypot(x - cx, z - cz) < radius * (0.85 + noise(x, z, 6, salt + tag) * 0.4) && free(i + lo, j + lo) && !wild(x, z) && !(kind === ROCK ? noRock(x, z) : townYard(x, z))) landGrid[index(i + lo, j + lo)] = kind;
     }
   };
   // one big mountain a short way from every town, in the best open place for it
@@ -659,12 +672,12 @@ function generateLand() {
     const R = BIG_LAYOUT ? 10 : 9;
     let best = null, most = -1;
     for (let t = 0; t < 60; t++) {
-      const angle = rand() * Math.PI * 2, d = home - 6 + rand() * 12, x = start.x + Math.cos(angle) * d, z = start.z + Math.sin(angle) * d;
-      if (!inHeart(x, z) || wild(x, z)) continue;
+      const angle = rand() * Math.PI * 2, d = home - 2 + rand() * 12, x = start.x + Math.cos(angle) * d, z = start.z + Math.sin(angle) * d;
+      if (!inHeart(x, z) || wild(x, z) || noRock(x, z)) continue;          // behind or beside the town, never in front
       let score = 0;
       for (let a = 0; a < 12; a++) for (const r of [0, R * 0.5, R * 0.9]) {
         const px = x + Math.cos(a * 0.52) * r, pz = z + Math.sin(a * 0.52) * r;
-        if (inHeart(px, pz) && !wild(px, pz)) score++;
+        if (inHeart(px, pz) && !wild(px, pz) && !noRock(px, pz)) score++;
       }
       if (score > most) [best, most] = [[x, z], score];
     }

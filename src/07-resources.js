@@ -253,7 +253,16 @@ const savedNature = () => { try { return localStorage.getItem(NATURE) === 'old' 
 let natureNow = lowGraphics ? 'old' : savedNature();           // the old trees are a few boxes each
 rockCubes.value = natureNow === 'voxel' ? 1 : 0;
 // Gives a tree or a resource its shape, in whichever style is picked
+// Trees and rocks stand still, thousands of them: worked out again only when moved, shrunk or dressed anew
+function stillMatrix(force) {
+  const { position: at, scale, userData: last } = this;
+  if (last.x === at.x && last.y === at.y && last.z === at.z && last.s === scale.x && !last.stale) return;
+  Object.assign(last, { x: at.x, y: at.y, z: at.z, s: scale.x, stale: false });
+  THREE.Object3D.prototype.updateMatrixWorld.call(this, true);
+}
+
 function dressNode(mesh, kind, x, z) {
+  if (mesh.parent) mesh.parent.userData.stale = true;
   mesh.scale.set(1, 1, 1);
   mesh.rotation.y = 0;
   if (natureNow === 'old') {
@@ -283,6 +292,7 @@ function createNode(kind, x, z) {
   group.add(mesh);
   group.position.set(x, heightAt(x, z), z);
   if (kind !== 'wood') group.rotation.y = Math.floor(hash(x, z, 51) * 4) * Math.PI / 2;
+  group.updateMatrixWorld = stillMatrix;
   scene.add(group);
   const max = { wood: 100, food: 150, gold: 600, metal: 600 }[kind];
   treeGrid = null;
@@ -462,7 +472,7 @@ function growNature() {
       for (const [dx, dz] of BERRY_PATCH) createNode('food', px - start.side * (dx - 0.9), pz + start.row * (dz - 1.5));
     };
     for (const [dx, dz] of [[-9, -2], [-11, 0], [-9, 1], [-11, 3], [-9, 4], [-12, -3], [-13, 1]]) createNode('wood', ...at(dx, dz));
-    forest(-27, -16, -16, 18);                     // behind the town
+    forest(ENGINE.on ? -29 : -27, ENGINE.on ? -18 : -16, -16, 18);             // behind the town
     forest(-10, 14, 26, 34);                       // past the town
     berries(9, 4);
     for (const [cx, cz, rich] of [[9, -7, true], [-22, 26, false], [27, -30, true]]) gold(cx, cz, rich);      // home, far corner, toward the middle
@@ -667,12 +677,12 @@ function engineForests() {
   const scale = Math.max(0.5, HEART / 320), half = HEART / 2, salt = Math.floor(Math.random() * 900), spots = engineSpots();
   const field = (x, z) => noise(x, z, 34 * scale, salt) * 0.65 + noise(x, z, 16 * scale, salt + 3) * 0.35;
   const clearOf = (x, z) => !rough(x, z, 0.9) && Math.abs(x - riverX(z)) > RIVER_HALF + 2.5 && roadGap(x, z) > 3.5 &&
-    !STARTS.some(s => Math.hypot(x - s.x, z - s.z) < 9) && !spots.some(([a, b]) => Math.hypot(x - a, z - b) < 4.5) &&
+    !townYard(x, z) && !townLane(x, z) && !spots.some(([a, b]) => Math.hypot(x - a, z - b) < 4.5) &&
     !ENGINE.placed.some(([a, b]) => Math.hypot(x - a, z - b) < 6);
   const step = 2, spots2 = [];
   for (let x = -half + 3; x < half - 3; x += step) for (let z = -half + 3; z < half - 3; z += step) if (clearOf(x, z) && (coastDistance(x, z) > 14 || Math.random() < 0.06)) spots2.push([field(x, z), x, z]);   // almost none on the sand
   spots2.sort((a, b) => b[0] - a[0]);
-  const cut = spots2[Math.floor(spots2.length * 0.32)]?.[0] ?? 1;          // about a third of the open land is forest, in more and smaller woods
+  const cut = spots2[Math.floor(spots2.length * 0.45)]?.[0] ?? 1;          // nearly half of the open land is forest, in more and smaller woods
   const taken = new Set(nodes.filter(n => n.kind === 'wood').map(n => `${Math.round(n.x / 1.4)},${Math.round(n.z / 1.4)}`));
   for (const [f, x, z] of spots2) {
     if (f < cut || Math.random() > Math.min(1, (f - cut) * 8 + 0.4) || noise(x, z, 5, salt + 8) > 0.88) continue;       // thinner at the rim, and clearings

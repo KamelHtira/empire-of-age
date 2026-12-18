@@ -85,6 +85,10 @@ function freeShape(geometry) {
   geometry.dispose();
 }
 
+// Three.js works out the place of every object every frame, shown or not. These are used only while shown.
+function hiddenMatrix(force) { if (this.visible) THREE.Object3D.prototype.updateMatrixWorld.call(this, force); }
+function hiddenRaycast(raycaster, hits) { if (this.visible) THREE.Mesh.prototype.raycast.call(this, raycaster, hits); }
+
 function bakeOne(parent, loose, single = false) {
   const old = parent.userData.baked;
   if (old) {
@@ -109,6 +113,9 @@ function bakeOne(parent, loose, single = false) {
     }
     piece.visible = false;
     piece.userData.inBake = true;
+    // from now on it costs nothing and cannot be clicked: the baked shape, the same size, stands in for both
+    piece.updateMatrixWorld = hiddenMatrix;
+    piece.raycast = hiddenRaycast;
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
@@ -152,7 +159,7 @@ function cubed(piece, position, normal, color) {
 }
 
 // People on foot get faces, hair and clothes made of small blocks
-const VOXEL_FOLK = ['villager', 'discoverer', 'soldier', 'archer', 'musketeer'];
+const VOXEL_FOLK = ['villager', 'discoverer', 'soldier', 'halberdier', 'archer', 'musketeer'];
 const HAIR = [0x3a2414, 0x6b3f1d, 0xc78a3a, 0x1f1a17, 0x8a4b26];
 function voxelPerson(unit) {
   if (unit.voxel) return;
@@ -203,6 +210,12 @@ function voxelPerson(unit) {
     for (const [h, d, y] of [[0.7, 0.06, -0.28], [0.06, 0.58, -0.28]]) add(0.04, h, d, 0x9aa0a8, -0.21, y, 0.08, arms[0]);   // shield bands
     add(0.04, 0.06, 0.58, 0x9aa0a8, -0.21, 0.01, 0.08, arms[0]);
     add(0.04, 0.06, 0.58, 0x9aa0a8, -0.21, -0.57, 0.08, arms[0]);
+  } else if (type === 'halberdier') {
+    add(0.6, 0.04, 0.3, 0x8a9099, 0, 1.47, -0.02);                                // a rounder brim to the helmet
+    add(0.09, 0.14, 0.04, 0xaab0b8, 0, 1.36, 0.2);                                // nose guard
+    add(0.42, 0.08, 0.42, 0x7d838c, 0, 1.09, 0);                                  // collar of the cuirass
+    add(0.07, 0.26, 0.02, 0xe9c34a, 0, 0.9, 0.23);                                // gold ridge down the breast
+    add(0.2, 0.2, 0.04, BLUE, 0, 0.45, 0.205);
   } else if (type === 'archer') {
     add(0.5, 0.1, 0.24, DARK_GREEN, 0, 1.52, -0.1);                               // a deep hood and its point
     add(0.24, 0.12, 0.2, 0x2a6b3d, 0, 1.63, -0.14);
@@ -539,5 +552,5 @@ function bake(unit) {
   makeLod(unit);
   if (together) instanceUnit(unit, parents.filter(Boolean));
 }
-const INSTANCED = ['villager', 'soldier', 'archer', 'musketeer', 'scout', 'horseman', 'horseArcher', 'knight'];     // drawn together (see below)
+const INSTANCED = ['villager', 'soldier', 'halberdier', 'archer', 'musketeer', 'scout', 'horseman', 'horseArcher', 'knight'];     // drawn together (see below)
 
