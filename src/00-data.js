@@ -158,7 +158,7 @@ const MILL_RATE = 0.5;          // food per second for each worker
 const MILL_SPOTS = [[-3.8, -3.6], [-2.4, -3.6], [2.4, -3.6], [3.8, -3.6], [-3.8, 3.6], [-2.4, 3.6], [2.4, 3.6], [3.8, 3.6],
   [0, -4.2], [0, 4.2]];
 const CARRY = 10;               // how much a villager carries per trip
-const carryOf = v => v.owner.upgrades.has('libCarry') ? CARRY * LIBRARY.carry : CARRY;
+const carryOf = v => (v.owner.upgrades.has('libCarry') ? CARRY * LIBRARY.carry : CARRY) * (swift ? SWIFT_CARRY : 1);
 const GATHER_RATE = 0.7;          // resources per second
 const CRATE_RATE = 5, CRATE_LOAD = 3;    // goods sent from home are packed ready: unpacked this much faster, and more carried
 const MELEE_RELOAD = 1.67;       // seconds between a hand weapon's blows (everyone else: ATTACK_COOLDOWN, or their own)
@@ -257,6 +257,7 @@ const BUILDING_HP = { townCenter: 2400, fortress: 3500, house: 400, mill: 450, b
   gate: 300, lumberCamp: 300, miningCamp: 300, mine: 600, market: 600, cottonFarm: 450, bridge: 500, stable: 800, workshop: 800,
   blacksmith: 700, tower: 800, healer: 450, lighthouse: 600, huntingLodge: 400, library: 900 };
 const ARROW_SPEED = 22;
+const BOW_SPEED = 15, BALL_SPEED = 11;  // archers' arrows and cannonballs are slower, so there is time to get clear
 // How steady each shooter's aim is; it drops with distance and against a target on the move
 const ACCURACY = { archer: 0.95, horseArcher: 0.8, musketeer: 0.95, warboat: 0.8 };
 const ARROW_STRETCH = 3;       // how far from its mark a shot comes low enough to hit somebody
@@ -302,3 +303,33 @@ const DEER_HERD = 14, DEER_RUN = 14, DEER_SPOOK = 5, DEER_WALK = 1.1;
 const LODGE_MEAT = 0.25;                // meat dropped at a hunting lodge is worth this much more
 // What the library's techs do
 const LIBRARY = { carry: 1.5, sight: 2, meat: 0.25, training: 1.2, ages: 1.25 };
+
+// ---------- Swift game ----------
+// Chosen in the lobby: everything costs 70% less and takes 70% less time, and villagers gather far faster.
+// Fighting and walking are as always.
+const SWIFT_LEFT = 0.3;                 // what is left of a price or a wait
+const SWIFT_GATHER = 3, SWIFT_CARRY = 2;       // times faster at the work, times more carried each trip
+let swift = false;
+const gatherPace = () => swift ? SWIFT_GATHER : 1;
+const waitLeft = () => swift ? SWIFT_LEFT : 1;           // for waits that are fixed numbers
+const usualNumbers = new Map();                 // what the lists said before a swift game changed them
+function setSwift(on) {
+  swift = Boolean(on);
+  const change = (list, key, swiftly) => {
+    if (list?.[key] === undefined) return;
+    if (!usualNumbers.has(list)) usualNumbers.set(list, {});
+    const usual = usualNumbers.get(list);
+    usual[key] ??= list[key];
+    list[key] = swift ? swiftly(usual[key]) : usual[key];
+  };
+  const cheaper = amount => Math.max(1, Math.round(amount * SWIFT_LEFT));
+  const sooner = seconds => Math.round(seconds * SWIFT_LEFT * 10) / 10;
+  // several names share one price list, so each list is changed once; selling is a trade, not a price
+  const prices = new Set([...Object.entries(COSTS).filter(([name]) => !name.startsWith('sell')).map(([, cost]) => cost),
+    ...AGES.map(age => age.cost), GIANT_COST]);
+  for (const cost of prices) for (const kind in cost) change(cost, kind, cheaper);
+  for (const shipment of Object.values(SHIPMENTS)) change(shipment, 'xp', cheaper);
+  for (const type in TRAIN_TIMES) change(TRAIN_TIMES, type, sooner);
+  for (const age of AGES) change(age, 'time', sooner);
+  for (const building of Object.values(BUILDINGS)) change(building, 'buildTime', sooner);
+}

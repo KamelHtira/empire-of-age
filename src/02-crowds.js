@@ -209,6 +209,12 @@ function plainUnit(unit) {                       // back to being drawn by itsel
   instUnits.delete(unit);
 }
 
+// Out of doors again: the lists of what is drawn together drop whoever leaves the scene, so put it back
+function drawAgain(unit) {
+  if (unit.disc) discUnits.add(unit);
+  if (unit.inst) instUnits.add(unit);
+}
+
 function instanceSlot(geometry) {
   let slot = instPool.get(geometry);
   if (!slot) instPool.set(geometry, slot = { mesh: null, n: 0, cap: 0, idle: 0 });
@@ -290,9 +296,9 @@ COSTS.advance = AGES[1].cost;
 // Buildings that villagers work at: where they stand, what is solid in the middle, what they make
 const WORKPLACES = {
   cottonFarm: { spots: COTTON_SPOTS, core: FARMHOUSE_HALF, kind: 'gold', sparkle: 0xf2c230,
-    rate: owner => COTTON_RATE * (owner.upgrades.has('cottonGin') ? COTTON_GIN : 1), going: 'Walking to the cotton', doing: 'Picking cotton' },
+    rate: owner => COTTON_RATE * gatherPace() * (owner.upgrades.has('cottonGin') ? COTTON_GIN : 1), going: 'Walking to the cotton', doing: 'Picking cotton' },
   mill: { spots: MILL_SPOTS, core: 2, kind: 'food', sparkle: 0xe8d27a,
-    rate: owner => MILL_RATE * (owner.upgrades.has('millPlough') ? 1.15 : 1) * (owner.upgrades.has('millSails') ? 1.15 : 1),
+    rate: owner => MILL_RATE * gatherPace() * (owner.upgrades.has('millPlough') ? 1.15 : 1) * (owner.upgrades.has('millSails') ? 1.15 : 1),
     going: 'Walking to the mill', doing: 'Harvesting wheat' },
 };
 const attackKind = type => ATTACK_KIND[type] ?? 'melee';

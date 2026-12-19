@@ -59,7 +59,7 @@ const LIGHTS = {
 };
 const LIGHT = 'empireLight';
 let lightNow = (() => { try { return localStorage.getItem(LIGHT); } catch { return null; } })();
-if (!Object.hasOwn(LIGHTS, lightNow ?? '')) lightNow = 'classic';
+if (!Object.hasOwn(LIGHTS, lightNow ?? '')) lightNow = 'sunny';
 
 const skyLight = new THREE.HemisphereLight();
 const sun = new THREE.DirectionalLight();
@@ -924,7 +924,7 @@ function doorSpot(b, i = 2) {
 
 // Those inside dig: iron, and gold at half the pace. The workings burn wood for props, and stop without it.
 const MINE_WOOD = 0.1, MINE_WOOD_BRACED = 0.05;     // wood per second for each villager digging
-const mineWood = owner => owner.upgrades.has('mineBraces') ? MINE_WOOD_BRACED : MINE_WOOD;
+const mineWood = owner => (owner.upgrades.has('mineBraces') ? MINE_WOOD_BRACED : MINE_WOOD) * waitLeft();   // cheaper in a swift game
 const mineStalled = b => !unlimited && b.owner.stock.wood < 1;
 function updateMine(b, dt) {
   if (b.owner.out || !b.passengers.length || mineStalled(b)) return;
@@ -937,7 +937,7 @@ function updateMine(b, dt) {
       if (b.owner === me) showStock();
     }
   }
-  const dug = b.passengers.length * MINE_RATE * dt;
+  const dug = b.passengers.length * MINE_RATE * gatherPace() * dt;
   b.ore = (b.ore ?? 0) + dug;                 // iron
   b.goldOre = (b.goldOre ?? 0) + dug / 2;     // gold at half the pace
   const iron = Math.floor(b.ore), gold = Math.floor(b.goldOre);

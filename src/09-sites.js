@@ -388,7 +388,7 @@ function updateSites(dt) {
     const guarded = site.owner && units.some(u => u.owner.team === site.owner.team &&
       Math.hypot(u.group.position.x - site.x, u.group.position.z - site.z) <= GUARD_REACH);
     if (!hero) {
-      site.progress = Math.max(0, site.progress - dt / CLAIM_TIME);
+      site.progress = Math.max(0, site.progress - dt / (CLAIM_TIME * waitLeft()));
       continue;
     }
     if (teams.size > 1 || guarded) continue;
@@ -407,7 +407,7 @@ function updateSites(dt) {
       hero.hammering = true;
       hero.group.rotation.y = Math.atan2(site.x - hero.group.position.x, site.z - hero.group.position.z);
     }
-    site.progress += dt / (site.kind === 'ruin' ? EXPLORE_TIME : building ? BUILD_TIME : site.owner ? SEIZE_TIME : CLAIM_TIME);
+    site.progress += dt / ((site.kind === 'ruin' ? EXPLORE_TIME : building ? BUILD_TIME : site.owner ? SEIZE_TIME : CLAIM_TIME) * waitLeft());
     if (site.progress < 1) continue;
     site.progress = 0;
     if (site.kind === 'ruin') explore(site, hero.owner);

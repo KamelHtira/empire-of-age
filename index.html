@@ -323,6 +323,7 @@
       <label><input type="checkbox" id="optFords"> Two shallow crossings in the river (otherwise build bridges)</label>
       <label><input type="checkbox" id="optFog" checked> Fog of war</label>
       <label><input type="checkbox" id="optUnlimited"> Unlimited resources</label>
+      <label><input type="checkbox" id="optSwift"> Swift game: 70% cheaper and faster, much quicker gathering</label>
     </div>
     <p id="warning"></p>
     <p id="waiting">Waiting for the host to start...</p>
@@ -543,7 +544,7 @@ const MILL_RATE = 0.5;          // food per second for each worker
 const MILL_SPOTS = [[-3.8, -3.6], [-2.4, -3.6], [2.4, -3.6], [3.8, -3.6], [-3.8, 3.6], [-2.4, 3.6], [2.4, 3.6], [3.8, 3.6],
   [0, -4.2], [0, 4.2]];
 const CARRY = 10;               // how much a villager carries per trip
-const carryOf = v => v.owner.upgrades.has('libCarry') ? CARRY * LIBRARY.carry : CARRY;
+const carryOf = v => (v.owner.upgrades.has('libCarry') ? CARRY * LIBRARY.carry : CARRY) * (swift ? SWIFT_CARRY : 1);
 const GATHER_RATE = 0.7;          // resources per second
 const CRATE_RATE = 5, CRATE_LOAD = 3;    // goods sent from home are packed ready: unpacked this much faster, and more carried
 const MELEE_RELOAD = 1.67;       // seconds between a hand weapon's blows (everyone else: ATTACK_COOLDOWN, or their own)
@@ -642,6 +643,7 @@ const BUILDING_HP = { townCenter: 2400, fortress: 3500, house: 400, mill: 450, b
   gate: 300, lumberCamp: 300, miningCamp: 300, mine: 600, market: 600, cottonFarm: 450, bridge: 500, stable: 800, workshop: 800,
   blacksmith: 700, tower: 800, healer: 450, lighthouse: 600, huntingLodge: 400, library: 900 };
 const ARROW_SPEED = 22;
+const BOW_SPEED = 15, BALL_SPEED = 11;  // archers' arrows and cannonballs are slower, so there is time to get clear
 // How steady each shooter's aim is; it drops with distance and against a target on the move
 const ACCURACY = { archer: 0.95, horseArcher: 0.8, musketeer: 0.95, warboat: 0.8 };
 const ARROW_STRETCH = 3;       // how far from its mark a shot comes low enough to hit somebody
@@ -687,6 +689,36 @@ const DEER_HERD = 14, DEER_RUN = 14, DEER_SPOOK = 5, DEER_WALK = 1.1;
 const LODGE_MEAT = 0.25;                // meat dropped at a hunting lodge is worth this much more
 // What the library's techs do
 const LIBRARY = { carry: 1.5, sight: 2, meat: 0.25, training: 1.2, ages: 1.25 };
+
+// ---------- Swift game ----------
+// Chosen in the lobby: everything costs 70% less and takes 70% less time, and villagers gather far faster.
+// Fighting and walking are as always.
+const SWIFT_LEFT = 0.3;                 // what is left of a price or a wait
+const SWIFT_GATHER = 3, SWIFT_CARRY = 2;       // times faster at the work, times more carried each trip
+let swift = false;
+const gatherPace = () => swift ? SWIFT_GATHER : 1;
+const waitLeft = () => swift ? SWIFT_LEFT : 1;           // for waits that are fixed numbers
+const usualNumbers = new Map();                 // what the lists said before a swift game changed them
+function setSwift(on) {
+  swift = Boolean(on);
+  const change = (list, key, swiftly) => {
+    if (list?.[key] === undefined) return;
+    if (!usualNumbers.has(list)) usualNumbers.set(list, {});
+    const usual = usualNumbers.get(list);
+    usual[key] ??= list[key];
+    list[key] = swift ? swiftly(usual[key]) : usual[key];
+  };
+  const cheaper = amount => Math.max(1, Math.round(amount * SWIFT_LEFT));
+  const sooner = seconds => Math.round(seconds * SWIFT_LEFT * 10) / 10;
+  // several names share one price list, so each list is changed once; selling is a trade, not a price
+  const prices = new Set([...Object.entries(COSTS).filter(([name]) => !name.startsWith('sell')).map(([, cost]) => cost),
+    ...AGES.map(age => age.cost), GIANT_COST]);
+  for (const cost of prices) for (const kind in cost) change(cost, kind, cheaper);
+  for (const shipment of Object.values(SHIPMENTS)) change(shipment, 'xp', cheaper);
+  for (const type in TRAIN_TIMES) change(TRAIN_TIMES, type, sooner);
+  for (const age of AGES) change(age, 'time', sooner);
+  for (const building of Object.values(BUILDINGS)) change(building, 'buildTime', sooner);
+}
 
 // ---------- Settings ----------
 let MAP_SIZE = 160;             // the lobby can choose a bigger one (buildWorld)
@@ -1172,7 +1204,7 @@ const hullSolid = () => cubeSolid(1.1, 0.5, 2.6, 11, 5, 26, (x, y, z) => {
 function voxelBoat(unit) {
   if (unit.voxel) return;
   unit.voxel = true;
-  const { group, type, net } = unit, war = type === 'warboat', pieces = [...group.children];
+  const { group, type, fishNet: net } = unit, war = type === 'warboat', pieces = [...group.children];
   const add = (w, h, d, color, x, y, z, to = group) => part(to, w, h, d, color, x, y, z);
   const wood = 0x8a6236, deep = 0x5c3d22, gold = 0xf2c230, rope = 0xc9b184, iron = 0x3a3d42, cloth = 0xf4f1e6;
   reshape(pieces[0], 'hull', hullSolid);
@@ -1234,7 +1266,7 @@ function bake(unit) {
   if (group.userData.baked) group.remove(group.userData.baked);         // keep the numbering steady
   const parents = [group, ...(rig ? [...rig.legs, ...rig.arms] : []), gear?.spear, gear?.bow, gear?.lance, gear?.gun,
     ...(mount ? [mount.body, mount.rider, ...mount.arms, ...mount.hips, ...mount.knees, mount.neck, mount.tail] : []),
-    ...(unit.wheels ?? []), unit.log, unit.net];
+    ...(unit.wheels ?? []), unit.log, unit.fishNet];
   const together = INSTANCED.includes(unit.type) && Boolean(unit.rig || unit.mount);
   for (const parent of parents) if (parent) bakeOne(parent, loose, together);
   makeLod(unit);
@@ -1452,6 +1484,12 @@ function plainUnit(unit) {                       // back to being drawn by itsel
   instUnits.delete(unit);
 }
 
+// Out of doors again: the lists of what is drawn together drop whoever leaves the scene, so put it back
+function drawAgain(unit) {
+  if (unit.disc) discUnits.add(unit);
+  if (unit.inst) instUnits.add(unit);
+}
+
 function instanceSlot(geometry) {
   let slot = instPool.get(geometry);
   if (!slot) instPool.set(geometry, slot = { mesh: null, n: 0, cap: 0, idle: 0 });
@@ -1533,9 +1571,9 @@ COSTS.advance = AGES[1].cost;
 // Buildings that villagers work at: where they stand, what is solid in the middle, what they make
 const WORKPLACES = {
   cottonFarm: { spots: COTTON_SPOTS, core: FARMHOUSE_HALF, kind: 'gold', sparkle: 0xf2c230,
-    rate: owner => COTTON_RATE * (owner.upgrades.has('cottonGin') ? COTTON_GIN : 1), going: 'Walking to the cotton', doing: 'Picking cotton' },
+    rate: owner => COTTON_RATE * gatherPace() * (owner.upgrades.has('cottonGin') ? COTTON_GIN : 1), going: 'Walking to the cotton', doing: 'Picking cotton' },
   mill: { spots: MILL_SPOTS, core: 2, kind: 'food', sparkle: 0xe8d27a,
-    rate: owner => MILL_RATE * (owner.upgrades.has('millPlough') ? 1.15 : 1) * (owner.upgrades.has('millSails') ? 1.15 : 1),
+    rate: owner => MILL_RATE * gatherPace() * (owner.upgrades.has('millPlough') ? 1.15 : 1) * (owner.upgrades.has('millSails') ? 1.15 : 1),
     going: 'Walking to the mill', doing: 'Harvesting wheat' },
 };
 const attackKind = type => ATTACK_KIND[type] ?? 'melee';
@@ -1613,7 +1651,7 @@ const LIGHTS = {
 };
 const LIGHT = 'empireLight';
 let lightNow = (() => { try { return localStorage.getItem(LIGHT); } catch { return null; } })();
-if (!Object.hasOwn(LIGHTS, lightNow ?? '')) lightNow = 'classic';
+if (!Object.hasOwn(LIGHTS, lightNow ?? '')) lightNow = 'sunny';
 
 const skyLight = new THREE.HemisphereLight();
 const sun = new THREE.DirectionalLight();
@@ -2478,7 +2516,7 @@ function doorSpot(b, i = 2) {
 
 // Those inside dig: iron, and gold at half the pace. The workings burn wood for props, and stop without it.
 const MINE_WOOD = 0.1, MINE_WOOD_BRACED = 0.05;     // wood per second for each villager digging
-const mineWood = owner => owner.upgrades.has('mineBraces') ? MINE_WOOD_BRACED : MINE_WOOD;
+const mineWood = owner => (owner.upgrades.has('mineBraces') ? MINE_WOOD_BRACED : MINE_WOOD) * waitLeft();   // cheaper in a swift game
 const mineStalled = b => !unlimited && b.owner.stock.wood < 1;
 function updateMine(b, dt) {
   if (b.owner.out || !b.passengers.length || mineStalled(b)) return;
@@ -2491,7 +2529,7 @@ function updateMine(b, dt) {
       if (b.owner === me) showStock();
     }
   }
-  const dug = b.passengers.length * MINE_RATE * dt;
+  const dug = b.passengers.length * MINE_RATE * gatherPace() * dt;
   b.ore = (b.ore ?? 0) + dug;                 // iron
   b.goldOre = (b.goldOre ?? 0) + dug / 2;     // gold at half the pace
   const iron = Math.floor(b.ore), gold = Math.floor(b.goldOre);
@@ -4606,7 +4644,7 @@ function createBoat(x, z) {
     target: null, repath: 0, group, ring, selected: false, path: [], best: Infinity, stuck: 0,
     job: null, gather: null, cargo: { kind: 'food', amount: 0 }, passengers: [] };
   group.traverse(part => { part.userData.unit = boat; });
-  boat.net = net;
+  boat.fishNet = net;                             // `net` is taken: a friend's screen keeps the host's word there
   units.push(boat);
   return boat;
 }
@@ -4615,7 +4653,7 @@ function createBoat(x, z) {
 function createWarBoat(x, z) {
   const ship = createBoat(x, z);
   Object.assign(ship, STATS.warboat, { type: 'warboat', maxHp: STATS.warboat.hp });
-  ship.net.clear();
+  ship.fishNet.clear();
   ship.group.children[3].material.color.set(0xb03030);
   ship.group.scale.setScalar(1.3);
   for (const side of [-1, 1]) {
@@ -4852,16 +4890,16 @@ const jumps = [];
 function updateFishing(dt) {
   for (const boat of units) {
     if (boat.type !== 'boat') continue;
-    boat.net.visible = boat.working;
+    boat.fishNet.visible = boat.working;
     boat.sway = (boat.sway ?? Math.random() * 6) + dt * (boat.working ? 4 : 1.5);
     boat.group.position.y = Math.sin(boat.sway) * (boat.working ? 0.07 : 0.03);
     boat.group.rotation.z = Math.sin(boat.sway * 0.7) * (boat.working ? 0.09 : 0.02);
     if (!boat.working) continue;
-    boat.net.position.y = Math.sin(boat.sway * 1.3) * 0.25;
+    boat.fishNet.position.y = Math.sin(boat.sway * 1.3) * 0.25;
     if (Math.random() < dt * 1.5) {
       // A fish leaps out of the water into the boat
       const to = boat.group.position.clone().setY(0.6);
-      const from = boat.net.localToWorld(new THREE.Vector3(0, 0.1, 2.3));
+      const from = boat.fishNet.localToWorld(new THREE.Vector3(0, 0.1, 2.3));
       const mesh = new THREE.Mesh(fishShape(1).body, fishSkin);
       scene.add(mesh);
       jumps.push({ mesh, from, to, t: 0 });
@@ -5253,7 +5291,7 @@ const shots = [];               // arrows fired since the last message to friend
 // A shot flies to where its target stood when it was loosed, and never turns: whoever walks off is missed
 function shoot(attacker, victim, offset = 0, told) {
   const splash = Boolean(attacker.splash), heavy = splash || attacker.type === 'culverin';
-  const speed = splash ? 16 : heavy ? 32 : ARROW_SPEED;
+  const speed = splash ? BALL_SPEED : heavy ? 32 : ARCING.includes(attacker.type) ? BOW_SPEED : ARROW_SPEED;
   const homes = Boolean(victim.half || victim.deer);       // a wall stands still, and a hunter's arrow finds its deer
   const spot = victim.group.position.clone();
   if (!homes && told) spot.set(told[0], heightAt(told[0], told[1]), told[1]);
@@ -7449,7 +7487,7 @@ function updateSites(dt) {
     const guarded = site.owner && units.some(u => u.owner.team === site.owner.team &&
       Math.hypot(u.group.position.x - site.x, u.group.position.z - site.z) <= GUARD_REACH);
     if (!hero) {
-      site.progress = Math.max(0, site.progress - dt / CLAIM_TIME);
+      site.progress = Math.max(0, site.progress - dt / (CLAIM_TIME * waitLeft()));
       continue;
     }
     if (teams.size > 1 || guarded) continue;
@@ -7468,7 +7506,7 @@ function updateSites(dt) {
       hero.hammering = true;
       hero.group.rotation.y = Math.atan2(site.x - hero.group.position.x, site.z - hero.group.position.z);
     }
-    site.progress += dt / (site.kind === 'ruin' ? EXPLORE_TIME : building ? BUILD_TIME : site.owner ? SEIZE_TIME : CLAIM_TIME);
+    site.progress += dt / ((site.kind === 'ruin' ? EXPLORE_TIME : building ? BUILD_TIME : site.owner ? SEIZE_TIME : CLAIM_TIME) * waitLeft());
     if (site.progress < 1) continue;
     site.progress = 0;
     if (site.kind === 'ruin') explore(site, hero.owner);
@@ -10109,6 +10147,7 @@ function leave(unit, spot) {
   unit.path = [];
   units.push(unit);
   scene.add(unit.group);
+  drawAgain(unit);
 }
 
 function ejectAll(building) {
@@ -10525,7 +10564,7 @@ function updateGathering(dt) {
     if (inReach) {
       v.path = [];
       v.working = true;
-      v.work = (v.work ?? 0) + dt * GATHER_RATE * (node.crate ? CRATE_RATE : 1) * (v.owner.upgrades.has('tools') && v.type === 'villager' ? UPGRADE : 1);
+      v.work = (v.work ?? 0) + dt * GATHER_RATE * gatherPace() * (node.crate ? CRATE_RATE : 1) * (v.owner.upgrades.has('tools') && v.type === 'villager' ? UPGRADE : 1);
       v.group.rotation.y = Math.atan2(dx, dz);
       while (v.work >= 1 && node.left > 0 && v.cargo.amount < load) {
         v.work -= 1;
@@ -10964,7 +11003,7 @@ function showEconomy() {
   const per = { wood: 0, food: 0, gold: 0, metal: 0 }, workers = { wood: 0, food: 0, gold: 0, metal: 0 };
   let busy = 0, woodUse = 0;
   for (const v of villagers) {
-    if (v.gather) { const k = v.gather.kind ?? v.cargo.kind; if (k in per) { per[k] += GATHER_RATE * tools; workers[k]++; busy++; } }
+    if (v.gather) { const k = v.gather.kind ?? v.cargo.kind; if (k in per) { per[k] += GATHER_RATE * gatherPace() * tools; workers[k]++; busy++; } }
     else if (v.farm) { const k = WORKPLACES[v.farm.type]?.kind; if (k) { workers[k]++; busy++; } }
     else if (v.job) busy++;
   }
@@ -10972,7 +11011,7 @@ function showEconomy() {
     if (b.owner !== me || b.progress < 1) continue;
     if (b.type === 'mine' && b.passengers.length && !mineStalled(b)) {
       if (!unlimited) woodUse += b.passengers.length * mineWood(me);
-      per.metal += b.passengers.length * MINE_RATE; per.gold += b.passengers.length * MINE_RATE / 2;
+      per.metal += b.passengers.length * MINE_RATE * gatherPace(); per.gold += b.passengers.length * MINE_RATE * gatherPace() / 2;
       workers.metal += b.passengers.length; busy += b.passengers.length;
     }
     if (WORKPLACES[b.type]) per[WORKPLACES[b.type].kind] += farmers(b).length * WORKPLACES[b.type].rate(me);
@@ -11033,8 +11072,8 @@ function updateStats() {
     if (b.draw) lines.push(b.raised ? 'Raised' : 'Lowered');
     if (b.type === 'mine' && b.progress >= 1) {
       lines.push(mineStalled(b) && b.passengers.length ? 'STOPPED: no wood' : `Uses ${fmt(b.passengers.length * mineWood(b.owner))} wood per second (${fmt(mineWood(b.owner))} per villager)`);
-      const dig = mineStalled(b) ? 0 : b.passengers.length * MINE_RATE;
-      lines.push(`Digging now: ${fmt(dig)} iron + ${fmt(dig / 2)} gold per second`, `Each villager inside: ${fmt(MINE_RATE)} iron + ${fmt(MINE_RATE / 2)} gold per second`, `Gold and metal made: ${b.made ?? 0}`);
+      const dig = mineStalled(b) ? 0 : b.passengers.length * MINE_RATE * gatherPace();
+      lines.push(`Digging now: ${fmt(dig)} iron + ${fmt(dig / 2)} gold per second`, `Each villager inside: ${fmt(MINE_RATE * gatherPace())} iron + ${fmt(MINE_RATE * gatherPace() / 2)} gold per second`, `Gold and metal made: ${b.made ?? 0}`);
     }
     if (WORKPLACES[b.type] && b.progress >= 1) {
       const work = WORKPLACES[b.type], each = work.rate(b.owner), name = work.kind === 'gold' ? 'gold' : 'food';
@@ -13866,10 +13905,14 @@ function updateBuildings(dt) {
   }
 }
 
-for (const button of menu.querySelectorAll('[data-build], [data-action]')) {
-  const price = costText(COSTS[button.dataset.build ?? button.dataset.action]);
-  if (price) button.textContent += `\n${price}`;
+const pricedButtons = [...menu.querySelectorAll('[data-build], [data-action]')].map(button => [button, button.textContent]);
+function writePrices() {
+  for (const [button, name] of pricedButtons) {
+    const cost = COSTS[button.dataset.build ?? button.dataset.action], price = cost ? costText(cost) : '';
+    if (price) setLabel(button, `${name}\n${price}`);
+  }
 }
+writePrices();
 buildWorld(MAP_SIZE);
 
 // ---------- Starting a game ----------
@@ -14069,6 +14112,8 @@ function fairnessScore() {
 async function startGame(setup) {
   if (started || starting) return;
   starting = true;
+  setSwift(setup.swift);
+  writePrices();
   // a fresh layout for every game; an engine map that cannot be made fully reachable, or is too uneven for the towns,
   // is made again from the next seed (the best of the tries is kept)
   const base = setup.seed === null || setup.seed === undefined ? (setup.engine ? Math.floor(Math.random() * 1e9) + 1 : null) : setup.seed;
@@ -14130,6 +14175,7 @@ async function startGame(setup) {
 function enterGame() {
   started = true;
   stayAwake();
+  if (swift) showMessage('Swift game: everything 70% cheaper and faster');
   document.getElementById('who').textContent = me.name;
   document.getElementById('lobby').hidden = true;
   paintMapLand();
@@ -14245,7 +14291,7 @@ function mapChoice() {
 }
 field('start').addEventListener('click', () => startGame({
   seats: lobby.seats.map((seat, i) => ({ name: (seat.name ?? '').trim(), conn: seat.conn, token: seat.token, ai: seat.ai ?? null, team: lobby.teams ? seat.team : i + 1 })),
-  unlimited: field('optUnlimited').checked, fords: field('optFords').checked, guards: field('optGuards').checked,
+  unlimited: field('optUnlimited').checked, swift: field('optSwift').checked, fords: field('optFords').checked, guards: field('optGuards').checked,
   fog: field('optFog').checked, ...mapChoice(), land: field('optLand').checked,
 }));
 field('connect').addEventListener('click', () => joinOnline(field('joinName').value, field('joinCode').value));
@@ -14253,7 +14299,7 @@ field('connect').addEventListener('click', () => joinOnline(field('joinName').va
 // ---------- The computer player ----------
 let brains = [];
 const makeBrain = (player, level) => ({ player, level: AI_LEVELS[level] ?? AI_LEVELS.normal, clock: 1 + Math.random(), time: 0,
-  known: new Map(), skip: {}, seenFoes: [], waves: 0, attacking: false, sent: 0, scoutAt: 150, scoutTarget: 0, scout: null, heroClock: 8, orderClock: 0 });
+  known: new Map(), skip: {}, seenFoes: [], waves: 0, attacking: false, sent: 0, scoutAt: 150 * waitLeft(), horses: false, raids: 0, raid: null, scoutTarget: 0, scout: null, heroClock: 8, orderClock: 0 });
 
 const idleVillager = v => !v.gather && !v.farm && !v.job && !v.board && !v.target && !v.path.length && !v.working && !v.queue?.length && !v.chart;
 
@@ -14270,7 +14316,7 @@ function think(brain) {
   const P = brain.player, level = brain.level, send = command => execute(P, command);
   const mine = units.filter(u => u.owner === P);
   const villagers = mine.filter(u => u.type === 'villager');
-  const army = mine.filter(u => MILITARY.includes(u.type));
+  const army = mine.filter(u => MILITARY.includes(u.type) || u.type === 'giant');
   const built = type => buildings.filter(b => b.owner === P && b.type === type && b.progress >= 1);
   const planned = type => buildings.filter(b => b.owner === P && b.type === type);
   const centre = built('townCenter')[0];
@@ -14283,6 +14329,18 @@ function think(brain) {
   }
   for (const [id, b] of brain.known) if (!buildings.includes(b)) brain.known.delete(id);
   const foes = units.filter(u => u.owner.team !== P.team && u.damage && teamSees(P.team, u.group.position.x, u.group.position.z));
+  brain.horses ||= foes.some(f => GROUPS.horse.includes(f.type) && f.type !== 'scout');
+
+  // the map's own things
+  const from = p => (a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z);
+  const deer = bears.filter(b => b.deer && Math.hypot(b.group.position.x - centre.x, b.group.position.z - centre.z) < 45)
+    .sort((a, b) => Math.hypot(a.group.position.x - centre.x, a.group.position.z - centre.z) - Math.hypot(b.group.position.x - centre.x, b.group.position.z - centre.z));
+  const iron = nodes.filter(n => n.kind === 'metal' && Math.hypot(n.x - centre.x, n.z - centre.z) < 90).sort(from(centre));
+
+  // the sleeping giant: once he can be paid for, ten places are kept free for him
+  const known = site => opened(site.x, site.z, P.team) && Math.hypot(site.x - centre.x, site.z - centre.z) < HEART;
+  const sleeper = sites.filter(s => s.kind === 'giant' && !s.done && known(s)).sort(from(centre))[0];
+  const fed = sleeper && P.stock.food >= GIANT_COST.food + 100;
 
   // ---- Houses first, so that there is always room
   const used = popUsed(P), cap = popCap(P);
@@ -14312,6 +14370,7 @@ function think(brain) {
   const want = [
     ['lumberCamp', 1, () => villagers.length >= 8 && nodes.some(n => n.kind === 'wood' && Math.hypot(n.x - centre.x, n.z - centre.z) > 18 && Math.hypot(n.x - centre.x, n.z - centre.z) < 50)],
     ['mill', 1, () => villagers.length >= 7],
+    ['huntingLodge', 1, () => P.age >= 2 && villagers.length >= 16 && deer.length >= 3],
     ['barracks', 1, () => villagers.length >= 10],
     ['miningCamp', 1, () => villagers.length >= 14 && nodes.some(n => n.kind === 'gold' && Math.hypot(n.x - centre.x, n.z - centre.z) < 70)],
     ['mill', 2, () => villagers.length >= 12],
@@ -14320,6 +14379,8 @@ function think(brain) {
     ['barracks', 2, () => villagers.length >= 24 && army.length >= 8],
     ['blacksmith', 1, () => P.age >= 3 && villagers.length >= 20],
     ['tower', 2, () => P.age >= 2 && villagers.length >= 20],
+    ['miningCamp', 2, () => P.age >= 3 && villagers.length >= 20 && iron.length > 0],   // the second one is for iron
+    ['library', 1, () => P.age >= 3 && army.length >= 8],
     ['workshop', 1, () => P.age >= 4 && army.length >= 14],
     ['mill', 3, () => villagers.length >= 20],
     ['cottonFarm', 2, () => P.age >= 2 && villagers.length >= 32],
@@ -14327,8 +14388,10 @@ function think(brain) {
   ];
   for (const [kind, number, ready] of want) {
     if (count(kind) >= number || (brain.skip[kind] ?? 0) > brain.time || !ready() || !unlocked(kind, P)) continue;
+    if (TRAINS[kind] && !TRAINS[kind].length) continue;          // nothing can be made there just now
     const near = kind === 'lumberCamp' ? nodes.filter(n => n.kind === 'wood').sort((a, b) => Math.hypot(a.x - centre.x, a.z - centre.z) - Math.hypot(b.x - centre.x, b.z - centre.z)).find(n => Math.hypot(n.x - centre.x, n.z - centre.z) > 14) ?? centre
-      : kind === 'miningCamp' ? nodes.filter(n => n.kind === 'gold').sort((a, b) => Math.hypot(a.x - centre.x, a.z - centre.z) - Math.hypot(b.x - centre.x, b.z - centre.z))[0] ?? centre : centre;
+      : kind === 'huntingLodge' ? deer[0].group.position            // beside the herd, so the meat has no way to go
+      : kind === 'miningCamp' ? (count(kind) ? iron[0] : nodes.filter(n => n.kind === 'gold').sort(from(centre))[0]) ?? centre : centre;
     const far = near === centre ? [14, 34] : [4, 9];
     if (!rich(COSTS[kind])) break;               // wait for money rather than build something later in the list first
     if (construct(kind, near, far[0], far[1], kind === 'mill' ? 3 : 2)) break;
@@ -14347,9 +14410,25 @@ function think(brain) {
   // ---- Upgrades from the blacksmith, one at a time when there is plenty
   const smith = built('blacksmith')[0];
   if (smith && army.length >= 8) {
-    const wanted = ['soldierWeapon', 'archerWeapon', 'soldierArmour', 'archerArmour', 'tools', 'horsemanWeapon', 'horsemanArmour', 'cannonWeapon'];
+    const wanted = ['soldierWeapon', 'archerWeapon', 'soldierArmour', 'archerArmour', 'tools', 'horsemanWeapon', 'horsemanArmour', 'horseArcherWeapon', 'horseArcherArmour', 'cannonWeapon'];
     const name = wanted.find(n => !P.upgrades.has(n) && unlocked(n, P) && (!UPGRADES[n].needs || P.upgrades.has(UPGRADES[n].needs)));
     if (name && spare(name) && Object.entries(COSTS[name]).every(([k, v]) => P.stock[k] >= v + 100)) send({ type: 'action', building: smith.id, name });
+  }
+
+  const library = built('library')[0];
+  if (library) {
+    const tech = ['libCarry', 'libDrill', 'libHunting', 'libScholars', 'libMaps'].find(n => !P.upgrades.has(n) && unlocked(n, P));
+    if (tech && spare(tech) && Object.entries(COSTS[tech]).every(([k, v]) => P.stock[k] >= v + 100)) send({ type: 'action', building: library.id, name: tech });
+  }
+  // a crate from home of whatever is shortest, when the XP is there
+  const crate = Object.entries(SHIPMENTS).filter(([name, { kind }]) => P.stock.xp >= COSTS[name].xp && (kind !== 'metal' || P.age >= 3))
+    .sort((a, b) => P.stock[a[1].kind] - P.stock[b[1].kind])[0];
+  if (crate) send({ type: 'action', building: centre.id, name: crate[0] });
+  // and hands to unpack what has arrived
+  const waiting = nodes.find(n => n.crate && Math.hypot(n.x - centre.x, n.z - centre.z) < 30 && !villagers.some(v => v.gather === n));
+  if (waiting) {
+    const hands = villagers.filter(v => !v.job && !v.target && !v.board && !v.cargo?.amount).slice(0, 3).map(v => v.id);
+    if (hands.length) send({ type: 'order', units: hands, source: waiting.id, x: waiting.x, z: waiting.z });
   }
 
   // ---- People: more villagers while there is room
@@ -14357,32 +14436,56 @@ function think(brain) {
   const queued = built('townCenter').reduce((n, b) => n + b.queue.length, 0);
   for (const hall of built('townCenter')) if (!saving && villagers.length + queued < target && hall.queue.length < 2) send({ type: 'train', building: hall.id, unit: 'villager' });
 
+  const scouts = mine.filter(u => u.type === 'scout');
+  const coming = type => army.filter(u => u.type === type).length + buildings.reduce((n, b) => n + (b.owner === P ? b.queue.filter(t => t === type).length : 0), 0);
+  if (!scouts.length && !coming('scout') && villagers.length >= 10 && !saving && rich(COSTS.scout)) send({ type: 'train', building: centre.id, unit: 'scout' });
+
   // ---- Soldiers once the economy is moving
   if (villagers.length >= Math.min(10, target * 0.5)) {
+    // whichever kind the army is shortest of, among those it may train and can pay for
+    const keep = fed ? popCost('giant') : 0;
+    const shortest = wanted => wanted.filter(([type]) => unlocked(type, P) && affords(COSTS[type], P) && spare(type) && popUsed(P) + popCost(type) <= popCap(P) - keep)
+      .sort((a, b) => coming(a[0]) / a[1] - coming(b[0]) / b[1])[0]?.[0];
     for (const b of built('barracks')) {
       if (b.queue.length >= 2) continue;
-      const archers = army.filter(u => u.type === 'archer').length, soldiers = army.filter(u => u.type === 'soldier').length;
-      const unit = archers * 1.4 < soldiers ? 'archer' : 'soldier';
-      if (spare(unit)) send({ type: 'train', building: b.id, unit });
+      const unit = shortest([['soldier', 3], ['archer', 3], ['halberdier', brain.horses ? 2.5 : 1], ['musketeer', 3]]);
+      if (unit) send({ type: 'train', building: b.id, unit });
     }
-    for (const b of built('stable')) if (b.queue.length < 1 && spare('horseman')) send({ type: 'train', building: b.id, unit: Math.random() < 0.7 ? 'horseman' : 'horseArcher' });
+    for (const b of built('stable')) {
+      const unit = b.queue.length < 1 && shortest([['horseman', 2], ['horseArcher', 2], ['knight', 3]]);
+      if (unit) send({ type: 'train', building: b.id, unit });
+    }
     for (const b of built('workshop')) if (b.queue.length < 1 && P.stock.gold > 350 && P.stock.metal > 450) send({ type: 'train', building: b.id, unit: Math.random() < 0.6 ? 'cannon' : 'ram' });
   }
 
   // ---- Putting villagers to work: wood, food from mills, gold
-  const roles = { wood: 0, food: 0, gold: 0 };
+  // deer near a hunting lodge are worth the arrows; further off they cost more than the meat is worth
+  const lodge = built('huntingLodge')[0];
+  const quarry = lodge ? deer.filter(d => Math.hypot(d.group.position.x - lodge.x, d.group.position.z - lodge.z) < 22) : [];
+  const mined = P.age >= 3 && iron.length > 0;        // from the Castle age there is a use for iron
+  const roles = { wood: 0, food: 0, gold: 0, metal: 0 };
+  const roleOf = v => v.gather?.kind ?? (v.farm ? (v.farm.type === 'mill' ? 'food' : 'gold') : v.target?.deer ? 'food' : null);
   for (const v of villagers) {
-    const kind = v.gather?.kind ?? (v.farm ? (v.farm.type === 'mill' ? 'food' : 'gold') : null);
+    const kind = roleOf(v);
     if (kind in roles) roles[kind]++;
   }
-  const share = { wood: 0.33, food: 0.42, gold: 0.25 };
+  let hunters = villagers.filter(v => v.target?.deer).length;
+  const share = mined ? { wood: 0.3, food: 0.4, gold: 0.2, metal: 0.1 } : { wood: 0.33, food: 0.42, gold: 0.25, metal: 0 };
   const mills = built('mill'), cotton = built('cottonFarm');
-  const workable = { wood: true, food: mills.length > 0 || nodes.some(n => n.kind === 'food' && !n.fish), gold: nodes.some(n => n.kind === 'gold') || cotton.length > 0 };
+  const workable = { wood: true, food: mills.length > 0 || quarry.length > 0 || nodes.some(n => n.kind === 'food' && !n.fish), gold: nodes.some(n => n.kind === 'gold') || cotton.length > 0, metal: mined };
   const total = Math.max(1, villagers.length);
   const nearest = (kind, from) => nodes.filter(n => n.kind === kind && !n.fish).sort((a, b) => Math.hypot(a.x - from.x, a.z - from.z) - Math.hypot(b.x - from.x, b.z - from.z))[0];
   const assign = (v, need) => {
     let sent = false;
-    if (need === 'food') {
+    if (need === 'metal') {
+      const ore = nearest('metal', built('miningCamp')[1] ?? centre);
+      if (ore) { send({ type: 'order', units: [v.id], source: ore.id, x: ore.x, z: ore.z }); sent = true; }
+    } else if (need === 'food' && hunters < 2 && quarry.length) {        // a couple hunt; the meat is carried in after
+      const { x, z } = quarry[0].group.position;
+      send({ type: 'order', units: [v.id], prey: quarry[0].id, x, z });
+      hunters++;
+      sent = true;
+    } else if (need === 'food') {
       const mill = mills.find(m => units.filter(u => u.farm === m).length < COTTON_WORKERS);
       if (mill) { send({ type: 'order', units: [v.id], cotton: mill.id, x: mill.x, z: mill.z }); sent = true; }
       else { const berries = nearest('food', centre); if (berries) { send({ type: 'order', units: [v.id], source: berries.id, x: berries.x, z: berries.z }); sent = true; } }
@@ -14404,19 +14507,36 @@ function think(brain) {
   // and now and then one worker moves from what is piling up to what has run out
   const poor = Object.keys(roles).find(k => workable[k] && P.stock[k] < 100), surplus = Object.keys(roles).find(k => P.stock[k] > Math.max(600, next?.cost[k] ?? 0) && roles[k] > 3);
   if (poor && surplus && poor !== surplus) {
-    const roleOf = v => v.gather?.kind ?? (v.farm ? (v.farm.type === 'mill' ? 'food' : 'gold') : null);
     const mover = villagers.find(v => roleOf(v) === surplus && !v.cargo?.amount);
     if (mover) { roles[surplus]--; assign(mover, poor); }
   }
 
-  // ---- The Discoverer opens new land, and builds trading posts when there are any to be had
+  // ---- The Discoverer: ruins, relics, trading posts, the sleeping giant, and new land
   const hero = mine.find(u => u.type === 'discoverer');
   if (hero && (brain.heroClock -= brain.level.tick) <= 0) {
-    brain.heroClock = 12;
-    const busy = hero.chart || hero.buildPost || hero.path.length;
-    if (!busy) {
-      const post = sites.find(s => s.kind === 'post' && !s.built && opened(s.x, s.z, P.team) && Math.hypot(s.x - centre.x, s.z - centre.z) < HEART);
-      if (post && affords(POST_COST, P)) send({ type: 'post', site: post.id, units: [hero.id] });
+    brain.heroClock = 6;
+    const at = hero.group.position;
+    const near = (site, reach) => Math.hypot(site.x - at.x, site.z - at.z) <= reach;
+    const walk = (x, z) => send({ type: 'order', units: [hero.id], x, z });
+    const carrying = sites.some(s => s.kind === 'relic' && !s.done && s.built && near(s, 1.5));
+    // nothing moves while another side's Discoverer stands there too, or the owner's people guard it
+    const blocked = s => units.some(u => u.owner.team !== P.team && u.type === 'discoverer' && Math.hypot(u.group.position.x - s.x, u.group.position.z - s.z) <= SITE_REACH) ||
+      Boolean(s.owner) && units.some(u => u.owner.team === s.owner.team && s.owner.team !== P.team && Math.hypot(u.group.position.x - s.x, u.group.position.z - s.z) <= GUARD_REACH);
+    const waiting = sites.some(s => s.progress > 0 && near(s, SITE_REACH) && !blocked(s));      // standing by something, counting
+    if (carrying) walk(centre.x, centre.z + centre.half + 1.5);
+    else if (!hero.chart && !hero.buildPost && !hero.path.length && !waiting) {
+      const find = test => sites.filter(s => known(s) && test(s)).sort(from(centre))[0];
+      const giant = fed && popUsed(P) + popCost('giant') <= popCap(P) && sleeper;
+      const plot = find(s => s.kind === 'post' && !s.built);
+      const relic = find(s => s.kind === 'relic' && !s.done && !s.built);
+      const theirs = find(s => s.kind === 'post' && s.built && s.owner && s.owner.team !== P.team && !blocked(s));
+      const ruin = find(s => s.kind === 'ruin' && !s.done && s.manned && !guardsOf(s.id).length);
+      if (giant && wakerFor(P, [hero])) send({ type: 'feed', units: [hero.id] });
+      else if (giant) walk(giant.x + 4, giant.z + 2);
+      else if (plot && affords(POST_COST, P)) send({ type: 'post', site: plot.id, units: [hero.id] });
+      else if (relic) walk(relic.x, relic.z);
+      else if (ruin) walk(ruin.x + 3, ruin.z + 2);
+      else if (theirs) walk(theirs.x + 3, theirs.z + 3);
       else {
         for (let t = 0; t < 12; t++) {            // a dark square next to the land already open
           const angle = Math.random() * Math.PI * 2, d = HEART / 2 + CHART * (0.5 + Math.random());
@@ -14430,7 +14550,8 @@ function think(brain) {
   }
 
   // ---- A scout goes to look at where the other towns probably are
-  if (!brain.scout || !units.includes(brain.scout)) {
+  if (scouts[0]) brain.scout = scouts[0];              // a real scout keeps going round
+  else if (!brain.scout || !units.includes(brain.scout) || brain.scout.type === 'scout') {
     brain.scout = null;
     if (brain.time > brain.scoutAt && !brain.known.size) {
       brain.scout = army.find(u => u.type === 'horseman' || u.type === 'horseArcher') ?? army.find(u => u.type === 'soldier');
@@ -14457,8 +14578,23 @@ function think(brain) {
     return;
   }
   const strength = home.reduce((n, u) => n + popCost(u.type), 0);
+  // before each wave the army clears the guardians off one ruin, for the Discoverer to open
   const need = level.wave + brain.waves * level.grow;
-  if (!brain.attacking && brain.time > level.first && strength >= need) { brain.attacking = true; brain.sent = strength; brain.waves++; brain.orderClock = 0; }
+  if (brain.raid && (!guardsOf(brain.raid.id).length || brain.time > brain.raid.until)) { brain.raid = null; brain.raids++; }
+  if (!brain.attacking && !brain.raid && brain.raids <= brain.waves && strength >= 8) {
+    const ruin = sites.filter(s => s.kind === 'ruin' && !s.done && known(s) && guardsOf(s.id).length &&
+      Math.hypot(s.x - centre.x, s.z - centre.z) < 190).sort(from(centre))[0];
+    if (ruin) brain.raid = { id: ruin.id, until: brain.time + 120 * waitLeft() + 40 };
+  }
+  if (brain.raid && !brain.attacking) {
+    if (brain.orderClock <= 0) {
+      brain.orderClock = 7;
+      const guard = guardsOf(brain.raid.id)[0];
+      send({ type: 'order', units: home.map(u => u.id), prey: guard.id, x: guard.group.position.x, z: guard.group.position.z });
+    }
+    return;
+  }
+  if (!brain.attacking && brain.time > level.first * waitLeft() && strength >= need) { brain.attacking = true; brain.sent = strength; brain.waves++; brain.orderClock = 0; }
   if (brain.attacking) {
     if (strength < brain.sent * 0.3) {                        // it has lost most of them: back home
       brain.attacking = false;
@@ -14488,7 +14624,7 @@ function think(brain) {
 // ---------- Online ----------
 // The host's browser runs the only real game. It sends everyone the state of the world,
 // and friends send back the same commands a local player gives.
-const NET_VERSION = 48;                          // both sides must run the same copy of the game
+const NET_VERSION = 49;                          // both sides must run the same copy of the game
 const GAME_ID = 'empire-of-age-';
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';      // nothing that looks like something else
 const SEND_EVERY = 1 / 15;
@@ -14846,7 +14982,7 @@ function welcome(player) {
   player.link = { sent: {}, n: 1, acked: 0 };
   player.conn.heard = performance.now();
   deliver(player.conn, { t: 'start', you: players.indexOf(player), size: HEART, layout: BIG_LAYOUT ? HEART : 0, engine: ENGINE.on ? ENGINE.params : false, land: landList(), river: riverPoints,
-    fords: naturalFords, fog: fogged, n: 1, d: pack(snapshot(), player.link.sent) });
+    fords: naturalFords, fog: fogged, swift, n: 1, d: pack(snapshot(), player.link.sent) });
 }
 
 function sendStart() {
@@ -14869,6 +15005,8 @@ function sendState() {
 function becomeGuest(data) {
   if (started) return;
   guest = true;
+  setSwift(data.swift);
+  writePrices();
   buildWorld(data.size, data.land, data.layout ?? 0, null, data.engine ?? false);
   players.push(...data.state.players.map(([name, color, team]) => makePlayer(name, color, team)));
   me = players[data.you];
@@ -15028,6 +15166,7 @@ function applyState(state) {
       if (!v.group.parent) {
         v.group.position.set(x, y, z);
         scene.add(v.group);
+        drawAgain(v);
       }
     }
   }
@@ -15381,7 +15520,7 @@ function openGallery() {
     const model = create(-15 + i * 4, -56.5);
     units.splice(units.indexOf(model), 1);
     voxelUnit(model);
-    if (model.type === 'boat') model.net.visible = true;
+    if (model.type === 'boat') model.fishNet.visible = true;
     model.group.rotation.y = 1.1;                        // broadside on, to show the sails
     bake(model);
     gallery.people.push(model);

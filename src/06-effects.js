@@ -109,7 +109,7 @@ const shots = [];               // arrows fired since the last message to friend
 // A shot flies to where its target stood when it was loosed, and never turns: whoever walks off is missed
 function shoot(attacker, victim, offset = 0, told) {
   const splash = Boolean(attacker.splash), heavy = splash || attacker.type === 'culverin';
-  const speed = splash ? 16 : heavy ? 32 : ARROW_SPEED;
+  const speed = splash ? BALL_SPEED : heavy ? 32 : ARCING.includes(attacker.type) ? BOW_SPEED : ARROW_SPEED;
   const homes = Boolean(victim.half || victim.deer);       // a wall stands still, and a hunter's arrow finds its deer
   const spot = victim.group.position.clone();
   if (!homes && told) spot.set(told[0], heightAt(told[0], told[1]), told[1]);

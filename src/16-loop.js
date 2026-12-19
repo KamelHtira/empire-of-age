@@ -611,10 +611,14 @@ function updateBuildings(dt) {
   }
 }
 
-for (const button of menu.querySelectorAll('[data-build], [data-action]')) {
-  const price = costText(COSTS[button.dataset.build ?? button.dataset.action]);
-  if (price) button.textContent += `\n${price}`;
+const pricedButtons = [...menu.querySelectorAll('[data-build], [data-action]')].map(button => [button, button.textContent]);
+function writePrices() {
+  for (const [button, name] of pricedButtons) {
+    const cost = COSTS[button.dataset.build ?? button.dataset.action], price = cost ? costText(cost) : '';
+    if (price) setLabel(button, `${name}\n${price}`);
+  }
 }
+writePrices();
 buildWorld(MAP_SIZE);
 
 // ---------- Starting a game ----------
@@ -814,6 +818,8 @@ function fairnessScore() {
 async function startGame(setup) {
   if (started || starting) return;
   starting = true;
+  setSwift(setup.swift);
+  writePrices();
   // a fresh layout for every game; an engine map that cannot be made fully reachable, or is too uneven for the towns,
   // is made again from the next seed (the best of the tries is kept)
   const base = setup.seed === null || setup.seed === undefined ? (setup.engine ? Math.floor(Math.random() * 1e9) + 1 : null) : setup.seed;
@@ -875,6 +881,7 @@ async function startGame(setup) {
 function enterGame() {
   started = true;
   stayAwake();
+  if (swift) showMessage('Swift game: everything 70% cheaper and faster');
   document.getElementById('who').textContent = me.name;
   document.getElementById('lobby').hidden = true;
   paintMapLand();
@@ -990,7 +997,7 @@ function mapChoice() {
 }
 field('start').addEventListener('click', () => startGame({
   seats: lobby.seats.map((seat, i) => ({ name: (seat.name ?? '').trim(), conn: seat.conn, token: seat.token, ai: seat.ai ?? null, team: lobby.teams ? seat.team : i + 1 })),
-  unlimited: field('optUnlimited').checked, fords: field('optFords').checked, guards: field('optGuards').checked,
+  unlimited: field('optUnlimited').checked, swift: field('optSwift').checked, fords: field('optFords').checked, guards: field('optGuards').checked,
   fog: field('optFog').checked, ...mapChoice(), land: field('optLand').checked,
 }));
 field('connect').addEventListener('click', () => joinOnline(field('joinName').value, field('joinCode').value));

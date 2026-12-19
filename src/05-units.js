@@ -309,7 +309,7 @@ function createBoat(x, z) {
     target: null, repath: 0, group, ring, selected: false, path: [], best: Infinity, stuck: 0,
     job: null, gather: null, cargo: { kind: 'food', amount: 0 }, passengers: [] };
   group.traverse(part => { part.userData.unit = boat; });
-  boat.net = net;
+  boat.fishNet = net;                             // `net` is taken: a friend's screen keeps the host's word there
   units.push(boat);
   return boat;
 }
@@ -318,7 +318,7 @@ function createBoat(x, z) {
 function createWarBoat(x, z) {
   const ship = createBoat(x, z);
   Object.assign(ship, STATS.warboat, { type: 'warboat', maxHp: STATS.warboat.hp });
-  ship.net.clear();
+  ship.fishNet.clear();
   ship.group.children[3].material.color.set(0xb03030);
   ship.group.scale.setScalar(1.3);
   for (const side of [-1, 1]) {
@@ -555,16 +555,16 @@ const jumps = [];
 function updateFishing(dt) {
   for (const boat of units) {
     if (boat.type !== 'boat') continue;
-    boat.net.visible = boat.working;
+    boat.fishNet.visible = boat.working;
     boat.sway = (boat.sway ?? Math.random() * 6) + dt * (boat.working ? 4 : 1.5);
     boat.group.position.y = Math.sin(boat.sway) * (boat.working ? 0.07 : 0.03);
     boat.group.rotation.z = Math.sin(boat.sway * 0.7) * (boat.working ? 0.09 : 0.02);
     if (!boat.working) continue;
-    boat.net.position.y = Math.sin(boat.sway * 1.3) * 0.25;
+    boat.fishNet.position.y = Math.sin(boat.sway * 1.3) * 0.25;
     if (Math.random() < dt * 1.5) {
       // A fish leaps out of the water into the boat
       const to = boat.group.position.clone().setY(0.6);
-      const from = boat.net.localToWorld(new THREE.Vector3(0, 0.1, 2.3));
+      const from = boat.fishNet.localToWorld(new THREE.Vector3(0, 0.1, 2.3));
       const mesh = new THREE.Mesh(fishShape(1).body, fishSkin);
       scene.add(mesh);
       jumps.push({ mesh, from, to, t: 0 });

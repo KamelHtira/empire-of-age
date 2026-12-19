@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TRY-OUT · Empire of Age</title>
+<style>
+  html, body { margin: 0; overflow: hidden; font-family: system-ui, sans-serif; user-select: none; }
+  canvas { display: block; }
+  #hud {
+    position: fixed; top: 58px; left: 10px; padding: 10px 14px;
+    background: rgba(0, 0, 0, .65); color: #fff; font-size: 13px; line-height: 1.6;
+    border-radius: 6px; pointer-events: none;
+  }
+  #graphicsButton { position: fixed; right: 10px; top: calc(156px + min(220px, 30vw)); padding: 5px 10px; font: inherit; font-size: 12px; color: #fff4df; background: #5d3819; border: 2px solid #35200d; border-radius: 6px; cursor: pointer; }
+  #minimap {
+    position: fixed; right: 10px; top: 140px; width: min(220px, 30vw); height: min(220px, 30vw);
+    background: #000; border: 3px solid #35200d; box-shadow: 0 0 0 1px #a8743f, 0 3px 10px rgba(0, 0, 0, .4); cursor: pointer;
+  }
+  #selectBox {
+    position: fixed; display: none; border: 1px solid #7CFC00;
+    background: rgba(124, 252, 0, .15); pointer-events: none;
+  }
+  #menu {
+    position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
+    display: flex; gap: 8px; padding: 8px; background: rgba(0, 0, 0, .65); border-radius: 8px;
+  }
+  #menu[hidden] { display: none; }
+  #menu button {
+    min-width: 68px; padding: 6px 7px; font: inherit; font-size: 12px; color: #fff; cursor: pointer;
+    background: #444; border: 2px solid #666; border-radius: 6px;
+  }
+  #menu button:hover { background: #555; }
+  #menu button.active { border-color: #7CFC00; }
+  #resources {
+    position: fixed; top: 10px; left: 10px; display: flex; gap: 18px; padding: 8px 16px;
+    background: rgba(0, 0, 0, .75); color: #fff; font-size: 15px; font-weight: 600;
+    border-radius: 6px; pointer-events: none;
+  }
+  #resources i { display: inline-block; width: 11px; height: 11px; margin-right: 6px; }
+  #menu { gap: 6px; width: max-content; max-width: 96vw; flex-wrap: wrap; justify-content: center; }
+  #menu button { white-space: pre-line; }
+  #menu button.poor { opacity: .5; }
+  #message {
+    position: fixed; left: 50%; bottom: 100px; transform: translateX(-50%); padding: 8px 14px;
+    background: rgba(150, 30, 30, .9); color: #fff; font-size: 14px; white-space: nowrap;
+    border-radius: 6px; pointer-events: none;
+  }
+  #message[hidden] { display: none; }
+  #stats {
+    position: fixed; left: 10px; bottom: 100px; min-width: 170px; padding: 10px 14px;
+    background: rgba(0, 0, 0, .75); color: #fff; font-size: 13px; line-height: 1.6;
+    white-space: pre-line; border-radius: 6px; pointer-events: none;
+  }
+  #stats.card { pointer-events: auto; }
+  #stats .chip.pick { cursor: pointer; }
+  #stats .chip.pick:hover { background: rgba(255,255,255,.25); }
+  #stats[hidden] { display: none; }
+  #resources { align-items: stretch; gap: 14px; padding: 6px 14px; font-size: 15px; }
+  #resources .res { display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; column-gap: 6px; align-items: center; line-height: 1.15; }
+  #resources .res i { grid-row: 1 / 3; width: 12px; height: 12px; margin: 0; }
+  #resources .res:not(:has(i)) { grid-template-columns: auto; }
+  #resources .res em { font-style: normal; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: #e9cfa0; grid-column: 2; }
+  #resources .res:not(:has(i)) em { grid-column: 1; }
+  #resources .res b { grid-column: 2; font-size: 17px; }
+  #resources .res:not(:has(i)) b { grid-column: 1; }
+  #resources .res small { grid-column: 1 / 3; font-size: 10.5px; font-weight: 600; color: #cfe3a8; min-height: 12px; white-space: nowrap; }
+  #resources .res.pop.full b { color: #ff8a7a; }
+  #stats.card { white-space: normal; min-width: 230px; max-width: 280px; padding: 8px 12px 10px; line-height: 1.35; }
+  #stats .uname { font-size: 15px; font-weight: 700; letter-spacing: .02em; margin-bottom: 4px; }
+  #stats .hp { position: relative; height: 15px; background: #2a1608; border: 1px solid #000; border-radius: 3px; overflow: hidden; margin-bottom: 6px; }
+  #stats .hp div { height: 100%; background: linear-gradient(#59c24c, #2f8a2b); }
+  #stats .hp span { position: absolute; inset: 0; text-align: center; font-size: 11px; line-height: 15px; }
+  #stats .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 14px; margin-bottom: 6px; }
+  #stats .grid span { color: #e9cfa0; font-size: 11px; }
+  #stats .grid b { float: right; color: #fff; font-weight: 600; }
+  #stats .head { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: #e9cfa0; margin: 4px 0 2px; }
+  #stats .chips { display: flex; flex-wrap: wrap; gap: 3px; }
+  #stats .chip { padding: 1px 6px; border-radius: 9px; font-size: 11px; background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.15); }
+  #stats .chip.up { color: #b6f08a; } #stats .chip.down { color: #ff9c8a; } #stats .chip.weak { color: #ffd37a; }
+  #stats .doing { margin-top: 5px; font-size: 11.5px; color: #e9cfa0; }
+  #bell {
+    position: fixed; top: 58px; right: 10px; padding: 8px 14px; font: inherit; font-size: 13px;
+    color: #fff; background: #7a5a18; border: 2px solid #c99a2e; border-radius: 6px; cursor: pointer;
+  }
+  #menu button { width: 76px; min-width: 0; padding: 3px 2px; font-size: 10px; font-weight: 600; line-height: 1.2; }
+  #menu button img { display: block; width: 52px; height: 39px; margin: 0 auto 1px; pointer-events: none; }
+  #menu button span { pointer-events: none; }
+  #menu button.locked { opacity: .4; filter: grayscale(1); }
+  #menu button.locked::after { content: attr(data-lock); display: block; }
+  #bell.ringing { background: #a02a2a; border-color: #ff6b5a; }
+  /* Planks for every panel */
+  #menu, #resources, #stats, #hud {
+    background:
+      repeating-linear-gradient(90deg, rgba(35, 18, 5, .55) 0 2px, transparent 2px 64px),
+      repeating-linear-gradient(0deg, rgba(255, 220, 160, .05) 0 3px, rgba(0, 0, 0, .1) 3px 8px),
+      linear-gradient(#7d4f27, #5d3819);
+    border: 3px solid #35200d; color: #fff4df; text-shadow: 0 1px 2px #000;
+    box-shadow: inset 0 0 0 1px #a8743f, 0 3px 10px rgba(0, 0, 0, .4);
+  }
+  #menu button {
+    color: #2b1605; text-shadow: none; border: 2px solid #4a2d12;
+    background: linear-gradient(#e0b97e, #bd9055); box-shadow: inset 0 0 0 1px #f0d3a0;
+  }
+  #menu button:hover { background: linear-gradient(#eecb93, #cda064); }
+  #menu button.active { border-color: #7CFC00; box-shadow: 0 0 0 2px #7CFC00; }
+  #menu button:disabled { cursor: default; background: linear-gradient(#c9b48f, #a99372); }
+  #menu button.locked::after { color: #5a1d08; }
+  #resources button { white-space: nowrap; pointer-events: auto; font: inherit; font-size: 12px; color: #fff4df; background: #5d3819; border: 2px solid #35200d; border-radius: 6px; cursor: pointer; }
+  #designs { position: fixed; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; gap: 6px; padding: 6px; }
+  #designs[hidden] { display: none; }
+  #designs button, #gallery button {
+    font: 600 11px system-ui, sans-serif; color: #2b1605; cursor: pointer; border: 2px solid #4a2d12; border-radius: 6px;
+    background: linear-gradient(#e0b97e, #bd9055); padding: 4px 8px;
+  }
+  #designs button { width: 92px; }
+  #designs img { display: block; width: 72px; height: 54px; margin: 0 auto; }
+  #designs button.active, #gallery button.active { border-color: #7CFC00; box-shadow: 0 0 0 2px #7CFC00; }
+  body.gallery :is(#resources, #menu, #hud, #stats, #tabs, #minimap, #bell, #graphicsButton) { display: none !important; }
+  #gallery .top { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
+  #gallery .top span { display: contents; }
+  #galleryLights { flex-basis: 100%; display: flex; gap: 6px; align-items: center; color: #fff4df; font: 600 12px system-ui, sans-serif; text-shadow: 0 1px 2px #000; }
+  #galleryLabels div {
+    position: fixed; transform: translate(-50%, 0); pointer-events: none; white-space: nowrap; padding: 2px 8px;
+    font: 600 12px system-ui, sans-serif; color: #fff4df; background: rgba(40, 22, 8, .85); border-radius: 6px;
+  }
+  #galleryLabels div.used { background: #2e6b1f; }
+  #gallery .card {
+    position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 10px 22px; text-align: center;
+    background: rgba(40, 22, 8, .94); color: #fff4df; border: 3px solid #a8743f; border-radius: 10px;
+  }
+  #gallery .card[hidden], #gallery[hidden] { display: none; }
+  #gallery .card h3 { margin: 0 0 2px; }
+  #gallery .card p { margin: 0 0 8px; font-size: 13px; }
+  body.lab :is(#resources, #menu, #hud, #tabs, #minimap, #bell, #graphicsButton) { display: none !important; }
+  #lab {
+    position: fixed; top: 10px; right: 10px; width: 336px; max-height: calc(100vh - 20px); overflow: auto; padding: 10px 12px;
+    background: rgba(40, 22, 8, .94); color: #fff4df; border: 3px solid #a8743f; border-radius: 10px;
+    font: 600 12px system-ui, sans-serif;
+  }
+  #lab[hidden] { display: none; }
+  #lab h3 { margin: 0 0 6px; font-size: 15px; }
+  #lab .sides label { display: block; margin: 4px 0; }
+  #lab .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+  #lab .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #lab .sides h4 { margin: 0 0 4px; font-size: 13px; }
+  #lab .sides button { display: flex; justify-content: space-between; width: 100%; margin-bottom: 3px; }
+  #lab button, #lab select, #lab input {
+    font: 600 11px system-ui, sans-serif; color: #2b1605; cursor: pointer; border: 2px solid #4a2d12; border-radius: 6px;
+    background: linear-gradient(#e0b97e, #bd9055); padding: 3px 7px;
+  }
+  #lab button.go { background: linear-gradient(#e86a4a, #b8402a); color: #fff; }
+  #lab .blue h4 { color: #7fb0ff; } #lab .red h4 { color: #ff8a80; }
+  #lab .readout { white-space: pre-line; line-height: 1.5; background: rgba(0, 0, 0, .35); padding: 6px 8px; border-radius: 6px; }
+  #lab .note { font-weight: 400; opacity: .8; margin: 4px 0 0; }
+  #banner {
+    position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); padding: 18px 40px; text-align: center;
+    background: rgba(40, 22, 8, .94); color: #fff4df; border: 4px solid #a8743f; border-radius: 12px;
+  }
+  #banner[hidden] { display: none; }
+  #banner h1 { margin: 0 0 4px; font-size: 40px; }
+  #banner button { font: inherit; padding: 8px 16px; cursor: pointer; }
+  #lobby {
+    position: fixed; inset: 0; z-index: 10; display: flex; overflow: auto;
+    background: rgba(20, 30, 14, .82); color: #fff4df;
+  }
+  #lobby[hidden], #lobby [hidden] { display: none; }
+  #loading { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: #2b1a0c; color: #fff4df; font-family: inherit; }
+  #loading[hidden] { display: none; }
+  #loading h2 { margin: 0 0 16px; font-size: 28px; }
+  #loadingTrack { width: min(420px, 80vw); height: 16px; border: 3px solid #35200d; border-radius: 8px; background: #3d2713; overflow: hidden; }
+  #loadingBar { height: 100%; width: 0; background: linear-gradient(#f2c230, #c98a1a); transition: width .15s; }
+  #loading p { margin: 12px 0 0; opacity: .85; font-size: 14px; }
+  #lobby [data-screen] {
+    margin: auto; width: min(420px, 92vw); box-sizing: border-box; padding: 18px 24px; text-align: center;
+    background: linear-gradient(#7d4f27, #5d3819); border: 4px solid #35200d; border-radius: 12px;
+    box-shadow: inset 0 0 0 1px #a8743f, 0 6px 24px rgba(0, 0, 0, .5);
+  }
+  #lobby h1 { font-size: 38px; margin: 4px 0 18px; }
+  #lobby h2 { margin: 0 0 10px; }
+  #lobby p { margin: 6px 0; font-size: 13px; }
+  #lobby label { display: block; margin: 8px 0; font-size: 14px; text-align: left; }
+  #lobby input, #lobby select { font: inherit; font-size: 14px; }
+  #lobby button {
+    font: inherit; font-weight: 600; margin: 4px; padding: 8px 18px; cursor: pointer; color: #2b1605;
+    background: linear-gradient(#e0b97e, #bd9055); border: 2px solid #4a2d12; border-radius: 8px;
+  }
+  #lobby [data-screen="menu"] button { display: block; width: 100%; margin: 10px 0; font-size: 17px; }
+  #lobby button:disabled { opacity: .5; cursor: default; }
+  #seats div { display: flex; align-items: center; gap: 8px; margin: 6px 0; text-align: left; }
+  #seats i { width: 14px; height: 14px; border: 1px solid #000; }
+  #seats span { flex: 1; }
+  #seats button { padding: 3px 10px; margin: 0; font-size: 12px; }
+  #code { font-size: 15px !important; font-weight: 700; user-select: text; }
+  #lobby .note { opacity: .8; font-size: 12px; }
+  #warning { color: #ffb4a8; min-height: 1em; }
+  #tabs { position: fixed; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; }
+  #tabs[hidden] { display: none; }
+  #tabs button {
+    padding: 6px 18px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; color: #fff4df;
+    background: #5d3819; border: 2px solid #35200d; border-radius: 8px;
+  }
+  #tabs button.active { background: #e0b97e; color: #2b1605; }
+</style>
+<!-- Finds friends by their join code; game data then goes between the browsers -->
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script type="importmap">
+  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="resources">
+  <span class="res"><i style="background:#f2c230"></i><em>Gold</em><b id="gold">0</b><small id="gold-info"></small></span>
+  <span class="res"><i style="background:#d63b5b"></i><em>Food</em><b id="food">0</b><small id="food-info"></small></span>
+  <span class="res"><i style="background:#a0713f"></i><em>Wood</em><b id="wood">0</b><small id="wood-info"></small></span>
+  <span class="res"><i style="background:#9fb2c4"></i><em>Iron</em><b id="metal">0</b><small id="metal-info"></small></span>
+  <span class="res"><i style="background:#b98cff"></i><em>XP</em><b id="xp">0</b><small id="xp-info"></small></span>
+  <span class="res pop"><i style="background:#7CFC00"></i><em>Population</em><b id="pop">0/0</b><small id="pop-info"></small></span>
+  <span class="res"><em>Age</em><b id="age">Village</b><small id="age-info"></small></span>
+  <span class="res"><em>Town</em><b id="who">Blue</b></span>
+  <button id="unlimited">Unlimited: off</button>
+</div>
+<button id="bell">Alarm bell (Enter)</button>
+<button id="graphicsButton" title="Lower graphics for slower computers">Graphics: high</button>
+<div id="message" hidden></div>
+<div id="stats" hidden></div>
+<canvas id="minimap" width="320" height="320" hidden title="Left click: look there. Right click: send selected units"></canvas>
+<div id="hud" hidden>
+  <b>Empire of Age</b><br>
+  Left click / drag: select units (Shift adds)<br>
+  Right click: move / resume building<br>
+  Build: select villagers, each button shows its key (drag walls), Esc cancels<br>
+  Placing more while building adds it to the queue<br>
+  Villagers: click the town center, then V (houses raise the limit)<br>
+  Army: click a barracks, stable or siege workshop, then the key shown<br>
+  Soldiers march in a line at the slowest one's pace &middot; E: stance (aggressive, defensive, hold ground) &middot; ': sound on or off<br>
+  Click a market to sell, or a blacksmith to upgrade<br>
+  Right click a war boat or watchtower to get in (10 max)<br>
+  Loaded boat: right click land to unload &middot; Enter: alarm bell<br>
+  Town center: click it and press Z to advance an age and unlock more<br>
+  XP (from trading posts, ruins and relics) buys shipments at the town center. Relics wait in charted squares.<br>
+  Trade wagons roll along the roads and pay gold passing your post; they cannot be stopped or attacked<br>
+  Mine (;): build against a big mountain, then right click it with villagers to dig gold and metal<br>
+  Bridge (J): over a river, or between two cliffs (a rope bridge you build from the cliff top)<br>
+  Gate: press E again while placing, or click it and press Z (1-3 wide)<br>
+  Gate: click a wall (Shift+click adds up to 3), then Make gate<br>
+  Right click a bear or an enemy: attack<br>
+  Ctrl or Alt + right click the ground: attack-move &middot; Shift+Ctrl+Z then left click does the same<br>
+  Shift + right click: add a stop to the route (a line shows it) &middot; Shift+Ctrl+P: patrol the route and back &middot; Shift+Ctrl+S: stop<br>
+  High ground: see farther and hit 25% harder downhill<br>
+  Discoverer: defeat a ruin's guardians, then stand it by the treasure &middot; F: build a trading post on a marked plot on the road<br>
+  Dark edges: right click into them with the Discoverer to discover that square (2 to 5 minutes)<br>
+  \ : show or hide the performance meter<br>
+  Soldiers beat cavalry, horsemen beat archers, archers beat soldiers<br>
+  Lose every town center and you are out<br>
+  Fog: you see only near your own and your team&rsquo;s people and buildings<br>
+  ` (backtick): switch town, for testing<br>
+  Villagers: right click a tree, bush or gold to work<br>
+  Cotton farm: right click it with up to 10 villagers to make gold<br>
+  Mill: right click it with up to 10 villagers to make food<br>
+  Battering ram: right click an enemy building<br>
+  Demolish: click your building, then Del twice<br>
+  Fishing: build a dock (K) on the river bank, click it, then G<br>
+  Double click a unit: select all of that type nearby<br>
+  Rally: select a building that trains units, then right click<br>
+  Ctrl+1-9 makes a group, Shift+1-9 adds the selected units, Alt+Shift+1-9 removes them, 1-9 picks it (twice jumps to it), Alt+1-9 looks at it<br>
+  . idle villager &middot; , whole army &middot; Space town center &middot; F1 town center &middot; F3 Discoverer &middot; F4 next idle soldier<br>
+  Ctrl+F3 all idle soldiers &middot; Shift+Ctrl+F3 whole army &middot; Shift+Ctrl+` all idle villagers<br>
+  F9: map report (seed, fairness score, what each town got, how long each step took)<br>
+  Double click a building: all of that kind; a train key then adds ONE unit to the shortest queue<br>
+  Shift + train key: queue 5 &middot; Q hides this help<br>
+  WASD or arrows: move camera &middot; Wheel: zoom<br>
+  <span id="status"></span>
+</div>
+<div id="selectBox"></div>
+<div id="designs" hidden></div>
+<div id="gallery" hidden>
+  <div class="top"><button id="leaveGallery">Back to menu</button><span id="galleryJumps"></span>
+    <div id="galleryLights"></div></div>
+  <div id="galleryLabels"></div>
+  <div class="card" hidden><h3></h3><p></p><button id="useDesign"></button></div>
+</div>
+<div id="lab" hidden></div>
+<div id="loading" hidden><h2>Making your world</h2><div id="loadingTrack"><div id="loadingBar"></div></div><p id="loadingLabel"></p></div>
+<div id="lobby">
+  <div data-screen="menu">
+    <h1>Empire of Age</h1>
+    <button id="host">Host game</button>
+    <button id="join">Join game</button>
+    <button id="alone">Play alone</button>
+    <button id="openGallery">Gallery</button>
+    <button id="openLab">Combat test</button>
+    <label><input type="checkbox" id="lowGraphics"> Lower graphics (faster)</label>
+  </div>
+  <div data-screen="join" hidden>
+    <h2>Join game</h2>
+    <label>Your name <input id="joinName" maxlength="16"></label>
+    <label>Code <input id="joinCode" maxlength="8" autocomplete="off"></label>
+    <p id="joinStatus"></p>
+    <button id="connect">Join</button>
+    <button class="back">Back</button>
+  </div>
+  <div data-screen="lobby" hidden>
+    <h2 id="lobbyTitle">Your game</h2>
+    <p id="code"></p>
+    <label>Your name <input id="hostName" maxlength="16"></label>
+    <label>Sides <select id="teams">
+      <option value="0">Free for all</option><option value="2">2 teams</option>
+      <option value="3">3 teams</option><option value="4">4 teams</option>
+    </select></label>
+    <div id="seats"></div>
+    <div class="hostOnly">
+      <button id="addSeat">Add test town</button>
+      <button id="addComputer">Add computer player</button>
+      <select id="computerLevel"><option value="easy">easy</option><option value="normal" selected>normal</option><option value="hard">hard</option></select>
+      <p class="note">A test town stands in for a friend: it defends itself but gives no orders.</p>
+      <label>Map <select id="optSize"><option value="480">Classic: big (nine times the land)</option><option value="160">Classic: normal</option>
+        <option value="e160">Engine map: small</option><option value="e320">Engine map: medium</option><option value="e480">Engine map: big (biggest)</option></select></label>
+      <label>Seed for engine maps <input id="optSeed" placeholder="random" size="10"></label>
+      <label><input type="checkbox" id="optLand" checked> Mountains, lakes and hills</label>
+      <label><input type="checkbox" id="optGuards" checked> Test towns start with a tower and guards</label>
+      <label><input type="checkbox" id="optFords"> Two shallow crossings in the river (otherwise build bridges)</label>
+      <label><input type="checkbox" id="optFog" checked> Fog of war</label>
+      <label><input type="checkbox" id="optUnlimited"> Unlimited resources</label>
+      <label><input type="checkbox" id="optSwift"> Swift game: 70% cheaper and faster, much quicker gathering</label>
+    </div>
+    <p id="warning"></p>
+    <p id="waiting">Waiting for the host to start...</p>
+    <button id="start" class="hostOnly">Start</button>
+    <button class="back">Back</button>
+  </div>
+</div>
+<div id="banner" hidden><h1></h1><p></p><button id="stay">Keep looking</button> <button id="again">Play again</button></div>
+<div id="tabs" hidden><button data-tab="units">Units (Z)</button><button data-tab="buildings">Buildings (X)</button></div>
+<div id="menu" hidden>
+  <button data-build="townCenter">Town center (0)</button>
+  <button data-build="house">House (H)</button>
+  <button data-build="mill">Mill (M)</button>
+  <button data-build="barracks">Barracks (B)</button>
+  <button data-build="dock">Dock (K)</button>
+  <button data-build="wall">Wall (L)</button>
+  <button data-build="lumberCamp">Lumber camp (U)</button>
+  <button data-build="miningCamp">Mining camp (I)</button>
+  <button data-build="mine">Mine (;)</button>
+  <button data-build="market">Market (P)</button>
+  <button data-build="cottonFarm">Cotton farm (-)</button>
+  <button data-build="bridge">Bridge (J)</button>
+  <button data-build="stable">Stable (Y)</button>
+  <button data-build="workshop">Siege workshop (O)</button>
+  <button data-build="blacksmith">Blacksmith (N)</button>
+  <button data-build="tower">Watchtower ([)</button>
+  <button data-build="healer">Healer (])</button>
+  <button data-build="huntingLodge">Hunting lodge</button>
+  <button data-build="library">Library</button>
+  <button data-build="lighthouse">Lighthouse (\)</button>
+  <button data-build="fortress">Fortress (=)</button>
+  <button data-action="sellWood">Sell wood (Z)</button>
+  <button data-action="sellFood">Sell food (X)</button>
+  <button data-action="toggle">Raise / lower (Z)</button>
+  <button data-action="makeGate">Make gate (Z)</button>
+  <button data-action="eject">Everyone out (X)</button>
+  <button data-action="advance">Advance (Z)</button>
+  <button data-train="boat">Fishing boat (G)</button>
+  <button data-train="warboat">War boat (T)</button>
+  <button data-train="villager">Villager (V)</button>
+  <button data-train="scout">Scout (C)</button>
+  <button data-train="soldier">Soldier (T)</button>
+  <button data-train="halberdier">Halberdier</button>
+  <button data-train="archer">Archer (R)</button>
+  <button data-train="musketeer">Musketeer (C)</button>
+  <button data-train="horseman">Horseman (Z)</button>
+  <button data-train="horseArcher">Horse archer (X)</button>
+  <button data-train="knight">Knight (C)</button>
+  <button data-train="cannon">Cannon (C)</button>
+  <button data-train="culverin">Long cannon (Z)</button>
+  <button data-train="ram">Battering ram (X)</button>
+  <button data-build="post">Trading post (F)</button>
+  <button data-snipe="shot">Sharpshooter (/)</button>
+  <button data-gun="ready">Ready to fire (G)</button>
+  <button data-feed="giant">Feed giant
+2000 food</button>
+  <button data-action="demolish">Demolish (Del)</button>
+</div>
+
+<script type="module" src="src/three.js?v=40296cca"></script>
+<script defer src="src/00-data.js?v=4ce97caf"></script>
+<script defer src="src/01-config.js?v=1d3b42e2"></script>
+<script defer src="src/02-crowds.js?v=37f445f4"></script>
+<script defer src="src/03-scene.js?v=52532d16"></script>
+<script defer src="src/04-buildings.js?v=4170bb9a"></script>
+<script defer src="src/05-units.js?v=0c536952"></script>
+<script defer src="src/06-effects.js?v=afb77a4f"></script>
+<script defer src="src/07-resources.js?v=7a3235df"></script>
+<script defer src="src/08-cliffs.js?v=f30aa93f"></script>
+<script defer src="src/09-sites.js?v=35f8a50c"></script>
+<script defer src="src/10-animals.js?v=baf672ac"></script>
+<script defer src="src/11-frontier.js?v=a94721d6"></script>
+<script defer src="src/12-pathing.js?v=75a093b7"></script>
+<script defer src="src/13-gathering.js?v=334b5598"></script>
+<script defer src="src/14-ui.js?v=63ce8b96"></script>
+<script defer src="src/15-input.js?v=bf9160ea"></script>
+<script defer src="src/16-loop.js?v=7fe09966"></script>
+<script defer src="src/17-ai.js?v=9cb82891"></script>
+<script defer src="src/18-online.js?v=0f0ad553"></script>
+<script defer src="src/19-views.js?v=44909c3d"></script>
+<script defer src="src/20-debug.js?v=5fd30929"></script>
+<script defer src="village/people.js?v=b3144838"></script>
+<script defer src="village/moves.js?v=2530364a"></script>
+<script defer src="village/soldiers.js?v=ac6d2bd4"></script>
+<script defer src="village/riders.js?v=a19585f6"></script>
+<script defer src="village/heroes.js?v=422069be"></script>
+<script defer src="village/ingame.js?v=d3b17aba"></script>
+
+</body>
+</html>

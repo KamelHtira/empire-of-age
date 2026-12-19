@@ -226,7 +226,7 @@ function openGallery() {
     const model = create(-15 + i * 4, -56.5);
     units.splice(units.indexOf(model), 1);
     voxelUnit(model);
-    if (model.type === 'boat') model.net.visible = true;
+    if (model.type === 'boat') model.fishNet.visible = true;
     model.group.rotation.y = 1.1;                        // broadside on, to show the sails
     bake(model);
     gallery.people.push(model);

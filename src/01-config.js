@@ -484,7 +484,7 @@ const hullSolid = () => cubeSolid(1.1, 0.5, 2.6, 11, 5, 26, (x, y, z) => {
 function voxelBoat(unit) {
   if (unit.voxel) return;
   unit.voxel = true;
-  const { group, type, net } = unit, war = type === 'warboat', pieces = [...group.children];
+  const { group, type, fishNet: net } = unit, war = type === 'warboat', pieces = [...group.children];
   const add = (w, h, d, color, x, y, z, to = group) => part(to, w, h, d, color, x, y, z);
   const wood = 0x8a6236, deep = 0x5c3d22, gold = 0xf2c230, rope = 0xc9b184, iron = 0x3a3d42, cloth = 0xf4f1e6;
   reshape(pieces[0], 'hull', hullSolid);
@@ -546,7 +546,7 @@ function bake(unit) {
   if (group.userData.baked) group.remove(group.userData.baked);         // keep the numbering steady
   const parents = [group, ...(rig ? [...rig.legs, ...rig.arms] : []), gear?.spear, gear?.bow, gear?.lance, gear?.gun,
     ...(mount ? [mount.body, mount.rider, ...mount.arms, ...mount.hips, ...mount.knees, mount.neck, mount.tail] : []),
-    ...(unit.wheels ?? []), unit.log, unit.net];
+    ...(unit.wheels ?? []), unit.log, unit.fishNet];
   const together = INSTANCED.includes(unit.type) && Boolean(unit.rig || unit.mount);
   for (const parent of parents) if (parent) bakeOne(parent, loose, together);
   makeLod(unit);

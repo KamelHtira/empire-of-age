@@ -2,7 +2,7 @@
 // ---------- Online ----------
 // The host's browser runs the only real game. It sends everyone the state of the world,
 // and friends send back the same commands a local player gives.
-const NET_VERSION = 48;                          // both sides must run the same copy of the game
+const NET_VERSION = 49;                          // both sides must run the same copy of the game
 const GAME_ID = 'empire-of-age-';
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';      // nothing that looks like something else
 const SEND_EVERY = 1 / 15;
@@ -360,7 +360,7 @@ function welcome(player) {
   player.link = { sent: {}, n: 1, acked: 0 };
   player.conn.heard = performance.now();
   deliver(player.conn, { t: 'start', you: players.indexOf(player), size: HEART, layout: BIG_LAYOUT ? HEART : 0, engine: ENGINE.on ? ENGINE.params : false, land: landList(), river: riverPoints,
-    fords: naturalFords, fog: fogged, n: 1, d: pack(snapshot(), player.link.sent) });
+    fords: naturalFords, fog: fogged, swift, n: 1, d: pack(snapshot(), player.link.sent) });
 }
 
 function sendStart() {
@@ -383,6 +383,8 @@ function sendState() {
 function becomeGuest(data) {
   if (started) return;
   guest = true;
+  setSwift(data.swift);
+  writePrices();
   buildWorld(data.size, data.land, data.layout ?? 0, null, data.engine ?? false);
   players.push(...data.state.players.map(([name, color, team]) => makePlayer(name, color, team)));
   me = players[data.you];
@@ -542,6 +544,7 @@ function applyState(state) {
       if (!v.group.parent) {
         v.group.position.set(x, y, z);
         scene.add(v.group);
+        drawAgain(v);
       }
     }
   }

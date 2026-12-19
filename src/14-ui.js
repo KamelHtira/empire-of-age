@@ -38,7 +38,7 @@ function showEconomy() {
   const per = { wood: 0, food: 0, gold: 0, metal: 0 }, workers = { wood: 0, food: 0, gold: 0, metal: 0 };
   let busy = 0, woodUse = 0;
   for (const v of villagers) {
-    if (v.gather) { const k = v.gather.kind ?? v.cargo.kind; if (k in per) { per[k] += GATHER_RATE * tools; workers[k]++; busy++; } }
+    if (v.gather) { const k = v.gather.kind ?? v.cargo.kind; if (k in per) { per[k] += GATHER_RATE * gatherPace() * tools; workers[k]++; busy++; } }
     else if (v.farm) { const k = WORKPLACES[v.farm.type]?.kind; if (k) { workers[k]++; busy++; } }
     else if (v.job) busy++;
   }
@@ -46,7 +46,7 @@ function showEconomy() {
     if (b.owner !== me || b.progress < 1) continue;
     if (b.type === 'mine' && b.passengers.length && !mineStalled(b)) {
       if (!unlimited) woodUse += b.passengers.length * mineWood(me);
-      per.metal += b.passengers.length * MINE_RATE; per.gold += b.passengers.length * MINE_RATE / 2;
+      per.metal += b.passengers.length * MINE_RATE * gatherPace(); per.gold += b.passengers.length * MINE_RATE * gatherPace() / 2;
       workers.metal += b.passengers.length; busy += b.passengers.length;
     }
     if (WORKPLACES[b.type]) per[WORKPLACES[b.type].kind] += farmers(b).length * WORKPLACES[b.type].rate(me);
@@ -107,8 +107,8 @@ function updateStats() {
     if (b.draw) lines.push(b.raised ? 'Raised' : 'Lowered');
     if (b.type === 'mine' && b.progress >= 1) {
       lines.push(mineStalled(b) && b.passengers.length ? 'STOPPED: no wood' : `Uses ${fmt(b.passengers.length * mineWood(b.owner))} wood per second (${fmt(mineWood(b.owner))} per villager)`);
-      const dig = mineStalled(b) ? 0 : b.passengers.length * MINE_RATE;
-      lines.push(`Digging now: ${fmt(dig)} iron + ${fmt(dig / 2)} gold per second`, `Each villager inside: ${fmt(MINE_RATE)} iron + ${fmt(MINE_RATE / 2)} gold per second`, `Gold and metal made: ${b.made ?? 0}`);
+      const dig = mineStalled(b) ? 0 : b.passengers.length * MINE_RATE * gatherPace();
+      lines.push(`Digging now: ${fmt(dig)} iron + ${fmt(dig / 2)} gold per second`, `Each villager inside: ${fmt(MINE_RATE * gatherPace())} iron + ${fmt(MINE_RATE * gatherPace() / 2)} gold per second`, `Gold and metal made: ${b.made ?? 0}`);
     }
     if (WORKPLACES[b.type] && b.progress >= 1) {
       const work = WORKPLACES[b.type], each = work.rate(b.owner), name = work.kind === 'gold' ? 'gold' : 'food';

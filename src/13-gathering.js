@@ -178,7 +178,7 @@ function updateGathering(dt) {
     if (inReach) {
       v.path = [];
       v.working = true;
-      v.work = (v.work ?? 0) + dt * GATHER_RATE * (node.crate ? CRATE_RATE : 1) * (v.owner.upgrades.has('tools') && v.type === 'villager' ? UPGRADE : 1);
+      v.work = (v.work ?? 0) + dt * GATHER_RATE * gatherPace() * (node.crate ? CRATE_RATE : 1) * (v.owner.upgrades.has('tools') && v.type === 'villager' ? UPGRADE : 1);
       v.group.rotation.y = Math.atan2(dx, dz);
       while (v.work >= 1 && node.left > 0 && v.cargo.amount < load) {
         v.work -= 1;

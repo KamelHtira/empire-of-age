@@ -862,6 +862,7 @@ function leave(unit, spot) {
   unit.path = [];
   units.push(unit);
   scene.add(unit.group);
+  drawAgain(unit);
 }
 
 function ejectAll(building) {
