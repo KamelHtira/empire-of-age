@@ -1,8 +1,8 @@
 'use strict';
-// tryout.html only: the game as it is, with the new figures worn over its units. Loaded after
+// Part of the main game (and of tryout.html): the new figures worn over its units. Loaded after
 // all of the game's files; it wraps a few of their functions and changes none of the files themselves.
 (() => {
-  const P = window.People, M = window.Moves, F = window.Fighters, R = window.Riders, H = window.Heroes;
+  const P = window.People, M = window.Moves, F = window.Fighters, R = window.Riders, H = window.Heroes, G = window.Guns;
   const { U, ease } = P;
   const SIZE = 0.88, STRIDE = 1.72;                          // the chosen size, and the ground one walk cycle covers
   const RUN_STRIDE = 1.77;
@@ -10,7 +10,7 @@
   const [CHOP, MINE, WHEAT, COTTON] = P.JOBS;
   const JOBS = { chop: CHOP, mine: MINE, wheat: WHEAT, cotton: COTTON, hammer: M.HAMMER, berries: M.BERRIES };
   // how far through its own strike each figure's blow lands (the game lands it WINDUP after the swing starts)
-  const HIT = { spear: 0.5, sword: 0.52, pike: 0.55, bow: 0.64, shortbow: 0.64, musket: 0.3, lance: 0.52, sabre: 0.53, knife: 0.53, pistol: 0.45 };
+  const HIT = { spear: 0.5, sword: 0.52, pike: 0.55, bow: 0.64, shortbow: 0.64, musket: 0.3, lance: 0.52, sabre: 0.53, longsword: 0.53, knife: 0.53, pistol: 0.45 };
 
   // ---------- Making them ----------
   // the things one villager's jobs need, made once so that everyone of a town shares their shapes
@@ -48,7 +48,10 @@
     musketeer: foot(F.DESIGNS.musketeer, 2),
     horseman: rider('melee', 0),                    // the spearman's look, mounted: no old horsemen about
     horseArcher: rider('archers', 0),
-    knight: rider('melee', 1),
+    knight: rider('knights', 1),                    // the Royal knight, sword in hand
+    mortar: team => G.mortar.make(team),
+    cannonTeam: team => G.horseTeam(team, 'cannon'),          // the one horse in front of a gun
+    culverinTeam: team => G.horseTeam(team, 'culverin'),
     scout: team => H.KINDS.scout.make(H.KINDS.scout.designs[2], team),
     discoverer: team => {
       const fig = H.KINDS.discoverer.make(H.KINDS.discoverer.designs[2], team);
@@ -130,10 +133,10 @@
     for (const joint of [f.spine, f.head, f.pelvis]) joint.rotation.set(0, 0, 0, 'XYZ');
   }
   // from one thing to the next without a jump
-  function blend(t, f, mode, dt) {
-    const joints = [f.body, f.spine, f.head, ...f.legs.flatMap(l => [l.hip, l.knee, l.ankle]), ...f.arms.flatMap(a => [a.shoulder, a.elbow])];
+  const jointsOf = f => [f.body, f.spine, f.head, ...f.legs.flatMap(l => [l.hip, l.knee, l.ankle]), ...f.arms.flatMap(a => [a.shoulder, a.elbow])];
+  function blend(t, joints, mode, dt, over = 0.16) {
     if (mode !== t.mode) Object.assign(t, { mode, blend: 0, from: t.pose });
-    t.blend = Math.min(1, t.blend + dt / 0.16);
+    t.blend = Math.min(1, t.blend + dt / over);
     if (t.from && t.blend < 1) {
       const k = ease(t.blend);
       joints.forEach((joint, i) => {
@@ -175,6 +178,24 @@
     JOBS[name].pose(fig.f, (t.clock / JOBS[name].period) % 1);
   }
 
+  // carried while it moves; set down, it loads so that the match goes in as the game's shell leaves
+  function serve(v, t, fig, walking, dt) {
+    const period = v.reload ?? 7, { fire, march, SHOT } = G.mortar;
+    let mode = 'set';
+    if (walking) {
+      mode = 'walk';
+      march(fig, t.dist / STRIDE / P.CALM[2].rate, true);
+    } else if (t.since < period + 0.1) {
+      mode = 'serve';
+      fire(fig, (SHOT * period + t.since - WINDUP + period) % period, period, false, true);
+    } else if (v.target && v.cooldown > 0) {                    // just set down: the first shell is on its way in
+      mode = 'serve';
+      fire(fig, (SHOT * period - v.cooldown - WINDUP + period) % period, period, false, true);
+    } else fire(fig, t.clock, period, true, true);
+    const { bed, barrel, poles } = fig.gun;
+    blend(t, [bed, barrel, ...poles, ...fig.men.flatMap(m => [m.root, ...jointsOf(m.f)])], mode, dt, 0.35);
+  }
+
   function animate(v) {
     const t = v.tryout, now = performance.now() / 1000, dt = Math.min(0.1, now - t.now);
     t.now = now;
@@ -188,6 +209,7 @@
     const attacking = !walking && t.since < Math.min(v.reload ?? ATTACK_COOLDOWN, 3.4);
     const { fig } = t, { type } = v;
     if (v.huntBow) v.huntBow.visible = false;                  // made by the game after we dressed them
+    if (type === 'mortar') return serve(v, t, fig, walking, dt);
 
     if (t.mounted) {
       straighten(fig.f);
@@ -235,7 +257,7 @@
       if (!hunting) fig.f.arrow.visible = false;
     } else if (attacking) strike(fig, fig.f.kind, phaseOf(v, t, fig.f.kind));
     else F.carry(fig.f, walk(v, t, fig, walking), walking ? 1 : 0);
-    blend(t, fig.f, mode, dt);
+    blend(t, jointsOf(fig.f), mode, dt);
     fig.f.eyes.scale.y = t.clock % 3.6 < 0.13 ? 0.12 : 1;
   }
 
@@ -316,16 +338,45 @@
     gameOutline();
     for (const u of clear) u.owner = me;
   };
-  // ---------- The try-out's own rules ----------
-  // the chunky house for everyone, the computer players too; not written into what the real game remembers
-  DESIGNS.house.sort((a, b) => (b.key === 'chunky') - (a.key === 'chunky'));
-  Object.defineProperty(picked, 'house', { value: 'chunky', writable: true, configurable: true, enumerable: false });
-  const houseIcon = menu.querySelector('[data-build="house"] img');
-  if (houseIcon && pictureOf) houseIcon.src = pictureOf('house', designOf('house'));
-  // siege engines have no new figures yet, so none can be made: no workshop, for anyone
-  TRAINS.workshop = [];
-  menu.querySelector('[data-build="workshop"]').style.display = 'none';
-  const gamePlacing = startPlacing;
-  startPlacing = type => type === 'workshop' ? showMessage('Siege is switched off in the try-out') : gamePlacing(type);
+  // ---------- Rules that came with the new figures ----------
+  // siege is the two cannons and the mortar; no ram here, nor its blacksmith upgrade
+  TRAINS.workshop = ['cannon', 'culverin', 'mortar'];
+  UPGRADES.ramWeapon.needs = 'ramWeapon';                      // needs itself, so it is never offered
+
+  // ---------- The cannons: the game's own, with the touches, and one horse in shafts ----------
+  const gameSiege = voxelSiege;
+  voxelSiege = unit => {                                        // added before the pieces are joined for drawing
+    const done = unit.voxel;
+    gameSiege(unit);
+    if (done || unit.type === 'ram') return;
+    const before = new Set(unit.group.children), barrel = unit.group.children[3];
+    const kicks = G.polish(unit.group, unit.wheels, unit.type, unit.owner?.color ?? BLUE);
+    for (const piece of kicks) {                                // the lip and band ride back with the barrel
+      piece.position.sub(barrel.position);
+      barrel.add(piece);
+    }
+    for (const piece of [barrel, ...unit.wheels, ...unit.group.children.filter(o => !before.has(o))]) piece.traverse(o => { o.userData.unit = unit; });
+  };
+  updateGunTeams = () => {
+    for (const v of units) {
+      if (!isGun(v)) continue;
+      const left = (v.shift ?? 0) / GUN_SHIFT, shown = v.hitched ? 1 - left : left;      // 0: no horse at all
+      if (shown <= 0) { if (v.horses) v.horses.visible = false; continue; }
+      if (!v.team) {
+        v.team = Object.assign(copy(`${v.type}Team`, v.owner.color), { dist: 0, last: v.group.position.clone() });
+        v.team.root.traverse(o => { o.userData.unit = v; });
+        v.group.add(v.horses = v.team.root);
+      }
+      const { team } = v, at = v.group.position, moved = Math.hypot(at.x - team.last.x, at.z - team.last.z);
+      team.last.copy(at);
+      if (moved < 2) team.dist += moved;
+      team.root.visible = true;
+      team.root.position.z = -(1 - shown) * 3;                   // it trots in from ahead, and off again
+      const trotting = shown < 1 || (v.pace ?? 0) > 0.25;
+      R.move(team.h, shown < 1 ? shown * 1.2 : team.dist / G.TROT.speed, trotting ? G.TROT : null);
+    }
+    const button = menu.querySelector('[data-gun]');
+    if (!button.hidden) setLabel(button, myGuns().every(u => !u.hitched) ? 'Hitch horse (G)' : 'Ready to fire (G)');
+  };
   window.__tryout = { made, dress };
 })();

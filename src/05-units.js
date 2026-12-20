@@ -826,6 +826,19 @@ function createCulverin(x, z) {
   ], 2), 2);
 }
 
+// A short fat barrel on a bed, on two poles between the two men who carry it
+function createMortar(x, z) {
+  const mortar = createMounted('mortar', x, z, [
+    ...[-0.34, 0.34].map(px => [0.08, 0.08, 1.9, 0x5c3d22, px, 0.66, 0]),     // poles
+    [0.6, 0.18, 0.7, 0x8a6236, 0, 0.78, 0],
+    [0.42, 0.42, 0.55, 0x3a3d42, 0, 1.06, 0.06], [0.48, 0.48, 0.1, 0xc89a3a, 0, 1.06, 0.36],
+    ...[-0.8, 0.8].flatMap(pz => [[0.34, 0.34, 0.34, 0xf1c27d, 0, 1.45, pz], [0.42, 0.6, 0.3, 0x2a6bd4, 0, 0.98, pz],
+      [0.34, 0.66, 0.24, 0x4a4036, 0, 0.34, pz]]),
+  ], 2.25);
+  mortar.muzzle = 1.2;
+  return mortar;
+}
+
 // A roofed log on wheels; the log swings when it strikes
 function createRam(x, z) {
   const ram = createMounted('ram', x, z, [

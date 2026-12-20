@@ -1444,9 +1444,7 @@ const createVoxelCottonFarm = voxelBuilding(cottonFarmModel);
 // `key` is what is remembered and sent to friends, so it must not change once it is out.
 const DESIGNS = {
   house: [
-    { key: 'cottage', name: 'Timber cottage', create: createCottage, voxel: true },
     { key: 'chunky', name: 'Chunky house', create: createChunky, voxel: true },
-    { key: 'halfTimber', name: 'Timber house', create: createHalfTimber, voxel: true },
   ],
   mill: [{ key: 'voxel', name: 'Voxel windmill', create: createWindmill, voxel: true }],
   tower: [{ key: 'voxel', name: 'Voxel watchtower', create: createWatchtower, voxel: true }],

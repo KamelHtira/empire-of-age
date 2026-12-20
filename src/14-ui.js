@@ -9,7 +9,7 @@ const BUILDING_NOTES = { fortress: 'Shoots bears; people can shelter inside', lu
   market: `Sells 100 for ${SALE_GOLD} gold`, tower: 'Shoots bears that come close',
   huntingLodge: 'Hunters drop meat here: +25% food', library: 'Research that helps everyone',
   healer: 'Heals units nearby', lighthouse: 'Sees far; twice the area from a hill' };
-const TITLES = { giant: 'War giant', discoverer: 'Discoverer', culverin: 'Long cannon', ram: 'Battering ram', villager: 'Villager', soldier: 'Soldier', archer: 'Archer', boat: 'Fishing boat', warboat: 'War boat',
+const TITLES = { giant: 'War giant', discoverer: 'Discoverer', culverin: 'Long cannon', mortar: 'Mortar', ram: 'Battering ram', villager: 'Villager', soldier: 'Soldier', archer: 'Archer', boat: 'Fishing boat', warboat: 'War boat',
   horseman: 'Horseman', horseArcher: 'Horse archer', cannon: 'Cannon', knight: 'Knight', musketeer: 'Musketeer', scout: 'Scout', bear: 'Bear', halberdier: 'Halberdier' };
 
 function activity(v) {
@@ -131,7 +131,7 @@ function updateStats() {
       ...(onHigh(v) ? [`High ground: hits 25% harder downhill, sees farther${v.range ? '; +10% range and damage' : ''}`] : []),
       ...(isGun(v) ? [v.hitched ? 'Hitched: fast, cannot fire (G)' : 'Ready to fire (G). Long moves hitch the horses'] : []),
       ...(v.giant ? ['Hammer hits everyone round the blow; strong against buildings'] : []),
-      ...(v.splash ? ['Hits everything in a circle'] : v.type === 'culverin' ? ['Hits one target'] : []),
+      ...(v.splash ? ['Hits everything in a circle'] : v.type === 'culverin' ? ['Hits one target'] : v.type === 'mortar' ? ['Only hurts buildings'] : []),
       ...(v.type === 'discoverer' ? ['Hero: returns if it falls \u00b7 F builds a trading post'] : []),
       ...(v.queue?.length ? [`${v.queue.filter(b => b.progress < 1).length} more to build`] : []),
       ...(v.type === 'villager' || v.type === 'boat' ? [`Carrying: ${v.cargo.amount ? `${v.cargo.amount} ${v.cargo.kind}` : 'nothing'}`] : []),
@@ -384,7 +384,7 @@ function updateStatus() {
   const total = type => everyone().filter(u => u.owner === me && u.type === type).length;
   const done = type => buildings.filter(b => b.owner === me && b.type === type && b.progress >= 1).length;
   document.getElementById('status').textContent =
-    `Selected: ${count} \u00b7 Population: ${popUsed()}/${popCap()} \u00b7 Villagers: ${total('villager')} \u00b7 Soldiers: ${total('soldier') + total('halberdier')} \u00b7 Archers: ${total('archer') + total('musketeer')} \u00b7 Cavalry: ${total('horseman') + total('horseArcher') + total('knight')} \u00b7 Siege: ${total('cannon') + total('culverin') + total('ram')} \u00b7 Boats: ${total('boat') + total('warboat')} \u00b7 ` +
+    `Selected: ${count} \u00b7 Population: ${popUsed()}/${popCap()} \u00b7 Villagers: ${total('villager')} \u00b7 Soldiers: ${total('soldier') + total('halberdier')} \u00b7 Archers: ${total('archer') + total('musketeer')} \u00b7 Cavalry: ${total('horseman') + total('horseArcher') + total('knight')} \u00b7 Siege: ${total('cannon') + total('culverin') + total('ram') + total('mortar')} \u00b7 Boats: ${total('boat') + total('warboat')} \u00b7 ` +
     `Houses: ${done('house')} \u00b7 Mills: ${done('mill')} \u00b7 Barracks: ${done('barracks')} \u00b7 Bears: ${bears.filter(b => !b.guard && !b.deer).length}`;
 
   for (const button of menu.children) {
@@ -927,7 +927,7 @@ function addMenuPictures() {
   // A throwaway unit, wearing an upgrade if one is named
   const createUnit = { villager: createVillager, soldier: createSoldier, archer: createArcher, boat: createBoat,
     scout: createScout, horseman: createHorseman, horseArcher: createHorseArcher, cannon: createCannon, warboat: createWarBoat,
-    culverin: createCulverin, ram: createRam, knight: createKnight, musketeer: createMusketeer, giant: createGiant,
+    culverin: createCulverin, ram: createRam, mortar: createMortar, knight: createKnight, musketeer: createMusketeer, giant: createGiant,
     discoverer: createDiscoverer, halberdier: createHalberdier };
   const unit = (type, upgrade) => {
     const model = createUnit[type](0, 0);

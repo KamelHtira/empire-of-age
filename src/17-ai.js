@@ -31,7 +31,7 @@ function think(brain) {
     if (b.owner.team !== P.team && teamSees(P.team, b.x, b.z)) brain.known.set(b.id, b);
   }
   for (const [id, b] of brain.known) if (!buildings.includes(b)) brain.known.delete(id);
-  const foes = units.filter(u => u.owner.team !== P.team && u.damage && teamSees(P.team, u.group.position.x, u.group.position.z));
+  const foes = units.filter(u => u.owner.team !== P.team && (u.damage || u.type === 'mortar') && teamSees(P.team, u.group.position.x, u.group.position.z));
   brain.horses ||= foes.some(f => GROUPS.horse.includes(f.type) && f.type !== 'scout');
 
   // the map's own things
@@ -84,7 +84,7 @@ function think(brain) {
     ['tower', 2, () => P.age >= 2 && villagers.length >= 20],
     ['miningCamp', 2, () => P.age >= 3 && villagers.length >= 20 && iron.length > 0],   // the second one is for iron
     ['library', 1, () => P.age >= 3 && army.length >= 8],
-    ['workshop', 1, () => P.age >= 4 && army.length >= 14],
+    ['workshop', 1, () => P.age >= 4 && army.length >= (TRAINS.workshop.includes('mortar') ? 9 : 14)],      // the mortar is worth having sooner
     ['mill', 3, () => villagers.length >= 20],
     ['cottonFarm', 2, () => P.age >= 2 && villagers.length >= 32],
     ['barracks', 3, () => villagers.length >= 36 && P.age >= 3],
@@ -158,7 +158,11 @@ function think(brain) {
       const unit = b.queue.length < 1 && shortest([['horseman', 2], ['horseArcher', 2], ['knight', 3]]);
       if (unit) send({ type: 'train', building: b.id, unit });
     }
-    for (const b of built('workshop')) if (b.queue.length < 1 && P.stock.gold > 350 && P.stock.metal > 450) send({ type: 'train', building: b.id, unit: Math.random() < 0.6 ? 'cannon' : 'ram' });
+    // with a mortar on offer it keeps two of those, and fills up with cannons, now and then a long one
+    const mortars = mine.filter(u => u.type === 'mortar').length;
+    const gun = () => !TRAINS.workshop.includes('mortar') ? (Math.random() < 0.6 ? 'cannon' : 'ram')
+      : mortars < 2 ? 'mortar' : Math.random() < 0.65 ? 'cannon' : 'culverin';
+    for (const b of built('workshop')) if (b.queue.length < 1 && P.stock.gold > 350 && P.stock.metal > 450) send({ type: 'train', building: b.id, unit: gun() });
   }
 
   // ---- Putting villagers to work: wood, food from mills, gold
@@ -270,8 +274,9 @@ function think(brain) {
 
   // ---- Soldiers: defend first, then attack in waves
   const fighters = army.filter(u => u !== brain.scout && !u.water);
-  const home = fighters.filter(u => !u.siege || true);
-  const threat = foes.find(f => buildings.some(b => b.owner === P && Math.hypot(b.x - f.group.position.x, b.z - f.group.position.z) < 28));
+  const home = fighters.filter(u => u.type !== 'mortar');       // mortars are told what to do on their own
+  const lobbers = fighters.filter(u => u.type === 'mortar');
+  const threat = foes.find(f => buildings.some(b => b.owner === P && Math.hypot(b.x - f.group.position.x, b.z - f.group.position.z) < (f.type === 'mortar' ? 36 : 28)));       // a mortar shells from further off
   brain.orderClock -= brain.level.tick;
   if (threat) {
     if (brain.orderClock <= 0 && home.length) {
@@ -301,14 +306,21 @@ function think(brain) {
   if (brain.attacking) {
     if (strength < brain.sent * 0.3) {                        // it has lost most of them: back home
       brain.attacking = false;
-      send({ type: 'order', units: home.map(u => u.id), x: centre.x + 8, z: centre.z + 10 });
+      send({ type: 'order', units: fighters.map(u => u.id), x: centre.x + 8, z: centre.z + 10 });
       return;
     }
     if (brain.orderClock > 0) return;
     brain.orderClock = 7;
     const goals = [...brain.known.values()].sort((a, b) => Math.hypot(a.x - centre.x, a.z - centre.z) - Math.hypot(b.x - centre.x, b.z - centre.z));
     const goal = goals[0];
-    const ids = home.map(u => u.id);
+    // Mortars walk, and alone they never arrive: those with the army march in its midst until the goal is
+    // nearly in range. Then, like any that are coming up behind, they are told to shell it.
+    const middle = axis => home.reduce((n, u) => n + u.group.position[axis], 0) / home.length;
+    const escorted = goal && home.length ? lobbers.filter(u => Math.hypot(u.group.position.x - middle('x'), u.group.position.z - middle('z')) < 30 &&
+      Math.hypot(u.group.position.x - goal.x, u.group.position.z - goal.z) > 40) : [];
+    const ids = [...home, ...escorted].map(u => u.id);
+    const heavy = lobbers.filter(u => !escorted.includes(u) && !u.fighting && !(u.target && u.target === goal)).map(u => u.id);
+    if (goal && heavy.length) send({ type: 'order', units: heavy, target: goal.id, x: goal.x, z: goal.z });
     if (goal) {
       const near = home.filter(u => Math.hypot(u.group.position.x - goal.x, u.group.position.z - goal.z) < 26).length > home.length * 0.5;
       if (near) send({ type: 'order', units: ids, target: goal.id, x: goal.x, z: goal.z });
@@ -319,7 +331,7 @@ function think(brain) {
     }
   } else if (home.length && brain.orderClock <= 0) {          // wait together in front of the town
     brain.orderClock = 20;
-    const idle = home.filter(u => !u.path.length && !u.target && Math.hypot(u.group.position.x - centre.x, u.group.position.z - centre.z) > 40);
+    const idle = fighters.filter(u => !u.path.length && !u.target && Math.hypot(u.group.position.x - centre.x, u.group.position.z - centre.z) > 40);
     if (idle.length) send({ type: 'order', units: idle.map(u => u.id), x: centre.x + 6, z: centre.z + 12 });
   }
 }

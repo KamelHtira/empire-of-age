@@ -109,12 +109,14 @@ const shots = [];               // arrows fired since the last message to friend
 // A shot flies to where its target stood when it was loosed, and never turns: whoever walks off is missed
 function shoot(attacker, victim, offset = 0, told) {
   const splash = Boolean(attacker.splash), heavy = splash || attacker.type === 'culverin';
-  const speed = splash ? BALL_SPEED : heavy ? 32 : ARCING.includes(attacker.type) ? BOW_SPEED : ARROW_SPEED;
+  const lob = attacker.type === 'mortar';
+  const speed = splash || lob ? BALL_SPEED : heavy ? 32 : ARCING.includes(attacker.type) ? BOW_SPEED : ARROW_SPEED;
   const homes = Boolean(victim.half || victim.deer);       // a wall stands still, and a hunter's arrow finds its deer
   const spot = victim.group.position.clone();
   if (!homes && told) spot.set(told[0], heightAt(told[0], told[1]), told[1]);
   else if (!homes && !guest) aimShot(attacker, victim, spot, speed, heavy);          // the host decides; friends only watch
-  const mesh = heavy ? (attacker.splash ? box(0.4, 0.4, 0.4, 0x15161a) : box(0.2, 0.2, 0.2, 0x15161a))
+  const mesh = lob ? box(0.45, 0.45, 0.45, 0x15161a)
+    : heavy ? (attacker.splash ? box(0.4, 0.4, 0.4, 0x15161a) : box(0.2, 0.2, 0.2, 0x15161a))
     : attacker.type === 'discoverer' ? box(0.12, 0.12, 0.3, 0x2a2a2e)
     : attacker.fire ? box(0.18, 0.18, 0.8, 0xff7a1a) : box(0.08, 0.08, 0.7, 0xf5e6b8);
   mesh.position.copy(attacker.group.position).setY(attacker.group.position.y + (attacker.muzzle ?? 1));
@@ -126,7 +128,7 @@ function shoot(attacker, victim, offset = 0, told) {
       Math.round(spot.x * 100) / 100, Math.round(spot.z * 100) / 100]);
   }
   arrows.push({ mesh, attacker, victim, speed, spot, homes, from: mesh.position.clone(), flown: 0,
-    arc: ARCING.includes(attacker.type) ? ARC : 0 });
+    arc: lob ? MORTAR_ARC : ARCING.includes(attacker.type) ? ARC : 0 });
 }
 
 // Where to send it. A walker is led: aimed at where its path takes it while the shot is in the air, so only a change
@@ -209,7 +211,10 @@ function updateArrows(dt) {
     else if (attacker.splash) {
       blast(spot.x, spot.z, attacker.splash);
       land(attacker, victim, spot);
-    } else if (homes && living) land(attacker, victim);
+    } else if (homes && living) {
+      if (attacker.type === 'mortar') puff(mesh.position.x, mesh.position.y + 0.5, mesh.position.z, 16, 0x8a7a62);
+      land(attacker, victim);
+    }
     else puff(spot.x, heightAt(spot.x, spot.z) + 0.2, spot.z, attacker.type === 'culverin' ? 4 : 2, 0x8a7a62);        // it sticks in the ground
   }
 }

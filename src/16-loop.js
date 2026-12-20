@@ -189,6 +189,14 @@ function updateAggro(dt) {
         if (d < near && seen(b.x, b.z)) [foe, near] = [b, d];
       }
     }
+    if (!foe && v.type === 'mortar' && !v.path.length) {
+      let near = rangeOf(v) + v.radius;
+      for (const b of buildings) {
+        if (!isEnemy(v, b) || b.type === 'bridge') continue;
+        const d = Math.max(Math.abs(b.x - x), Math.abs(b.z - z)) - b.half;
+        if (d <= near && seen(b.x, b.z)) [foe, near] = [b, d];
+      }
+    }
     if (foe) Object.assign(v, { target: foe, auto: true, repath: 0, marchTries: 0 });
     else if (v.march && !v.path.length) {                  // carry on to where they were sent
       if (Math.hypot(v.march.x - x, v.march.y - z) > 2 && (v.marchTries = (v.marchTries ?? 0) + 1) <= 5) walkTo(v, v.march.clone());
@@ -387,6 +395,7 @@ function updateCombat(dt) {
     if (v.lock > 0) v.lock -= dt;
     if (v.slowed > 0) v.slowed -= dt;
     v.fighting = false;
+    if (v.type === 'mortar' && v.path.length) v.cooldown = Math.max(v.cooldown, MORTAR_SETUP);     // still to be set down
     if (v.windup > 0 && (v.windup -= dt) <= 0) strike(v);
     if (!v.target || v.hp <= 0 || !alive(v)) continue;
     if (!alive(v.target)) {

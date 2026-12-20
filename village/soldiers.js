@@ -97,6 +97,10 @@ window.Fighters = (() => {
     .box(-5, 5, 53, 54, 6, 10, BLACK);
   const coif = head => head.ball(0, 48, 0, 7.7, 9.6, 7.2, MAIL, 2.6, (x, y, z) => y < 57 && !(z > 1 && y > 43 && y < 55 && Math.abs(x + 0.5) < 5.6));
 
+  // Under a closed helm there is no head to draw: its hair and ears lay in the same places as the iron
+  // and flickered through it. Only the chin below the rim stays.
+  const helmed = head => { for (const k of [...head.cells.keys()]) if (Number(k.split(',')[1]) >= 42) head.cells.delete(k); };
+
   // ---------- The twelve ----------
   // look: what the townsfolk's builder takes; extra: what is strapped on after; arms: what is in his hands
   const DESIGNS = {
@@ -110,7 +114,7 @@ window.Fighters = (() => {
         dress(body) { breastplate(body); belt(body, DARKSTEEL); } }),
         extra(f) { pauldrons(f, STEEL, BRASS); vambraces(f, STEEL); greaves(f); } },
       { name: 'Iron guard', arms: 'sword', shield: 'heater', look: team => ({
-        trousers: 0x3c3f46, cuff: DARKSTEEL, shirt: MAIL, sleeve: 0x77808d, forearm: 0x77808d, glove: DARKSTEEL, beard: 'none', hat: bucketHelm,
+        trousers: 0x3c3f46, cuff: DARKSTEEL, shirt: MAIL, sleeve: 0x77808d, forearm: 0x77808d, glove: DARKSTEEL, beard: 'none', head: helmed, hat: bucketHelm,
         dress(body, t, hips) {
           for (const side of [1, -1]) body.layer(side, (x, y) => y >= 26 && y < 39, t);
           hips.loft(13, 26, y => [7.6 - (y - 13) * 0.06, 5.4 - (y - 13) * 0.04], t, 2.6).paint((x, y) => y === 13, GOLD);
@@ -230,6 +234,12 @@ window.Fighters = (() => {
     if (kind === 'sword') {
       s.box(-1, 1, -4, 3, -1, 1, LEATHER).box(-1, 1, -6, -4, -2, 2, GOLD).box(-1, 1, 3, 5, -5, 5, GOLD).box(-1, 1, 5, 23, -2, 2, EDGE)
         .box(-1, 1, 5, 20, -1, 1, IRON).box(-1, 1, 23, 25, -1, 1, EDGE);
+    }
+    if (kind === 'longsword' || kind === 'greatsword') {          // a knight's: longer and broader, to be seen from far off
+      const great = kind === 'greatsword', long = great ? 34 : 28, wide = great ? 3 : 2;
+      s.box(-1, 1, -5, 3, -1, 1, LEATHER).box(-1, 1, -8, -5, -2, 2, GOLD).box(-1, 1, 3, 5, great ? -7 : -6, great ? 7 : 6, GOLD);
+      s.box(-1, 1, 5, long, -wide, wide, EDGE).box(-1, 1, 5, long - 5, -1, 1, IRON).box(-1, 1, long, long + 2, 1 - wide, wide - 1, EDGE)
+        .box(-1, 1, long + 2, long + 4, -1, 1, EDGE);
     }
     if (kind === 'musket') {
       s.box(-1, 1, -11, -7, -5, 1, WOOD2).box(-1, 1, -7, -3, -3, 1, WOOD2).box(-1, 1, -3, 15, -1, 1, WOOD).box(-1, 1, 2, 30, 0, 2, DARKSTEEL)

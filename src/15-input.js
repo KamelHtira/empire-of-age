@@ -909,6 +909,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyX') {
     queue('horseArcher');
     queue('ram');
+    queue('mortar');
   }
   if (e.code === 'KeyC') {
     queue('cannon');
