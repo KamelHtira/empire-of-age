@@ -2,7 +2,7 @@
 // ---------- Online ----------
 // The host's browser runs the only real game. It sends everyone the state of the world,
 // and friends send back the same commands a local player gives.
-const NET_VERSION = 50;                          // both sides must run the same copy of the game
+const NET_VERSION = 53;                          // both sides must run the same copy of the game
 const GAME_ID = 'empire-of-age-';
 const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';      // nothing that looks like something else
 const SEND_EVERY = 1 / 15;
@@ -248,6 +248,7 @@ function fromHost(data, fail) {
     const full = data.t === 'start';
     if (full) hostCopy = {};
     const state = unpack(data.d, full);
+    if (data.s !== undefined && !full) seasonSync(data.s);
     net.joined = true;
     if (net.lostAt) {
       net.lostAt = 0;
@@ -336,7 +337,7 @@ function snapshot() {
   const held = [...buildings, ...units].flatMap(host => (host.passengers ?? []).map(unit => [unit, host.id]));
   return {
     unlimited,
-    players: players.map(p => [p.name, p.color, p.team, p.stock, [...p.upgrades], p.age, p.advancing, p.ringing, p.out, round(p.heroBack ?? 0), Math.ceil(p.snipeWait ?? 0)]),
+    players: players.map(p => [p.name, p.color, p.team, p.stock, [...p.upgrades], p.age, p.advancing, p.ringing, p.out, round(p.heroBack ?? 0), Math.ceil(p.snipeWait ?? 0), [p.tally.earned, p.tally.slain, p.tally.razed]]),
     nodes: nodes.map(nodeEntry),
     buildings: buildings.map(b => [b.id, b.type, players.indexOf(b.owner), b.x, b.z, b.progress, round(b.hp), b.queue,
       round(b.trained), b.raised ? 1 : 0, b.gate?.axis ?? '', b.gate ? Math.min(...b.gate.cells.map(c => c.id)) : 0,
@@ -360,7 +361,7 @@ function welcome(player) {
   player.link = { sent: {}, n: 1, acked: 0 };
   player.conn.heard = performance.now();
   deliver(player.conn, { t: 'start', you: players.indexOf(player), size: HEART, layout: BIG_LAYOUT ? HEART : 0, engine: ENGINE.on ? ENGINE.params : false, land: landList(), river: riverPoints,
-    fords: naturalFords, fog: fogged, swift, n: 1, d: pack(snapshot(), player.link.sent) });
+    fords: naturalFords, fog: fogged, swift, winter, seasons, s: Math.round(seasonClock), n: 1, d: pack(snapshot(), player.link.sent) });
 }
 
 function sendStart() {
@@ -376,7 +377,7 @@ function sendState() {
     return;
   }
   const state = snapshot();
-  for (const { conn, link } of ready) deliver(conn, { t: 'state', n: ++link.n, d: pack(state, link.sent) });
+  for (const { conn, link } of ready) deliver(conn, { t: 'state', n: ++link.n, s: Math.round(seasonClock), d: pack(state, link.sent) });
 }
 
 // A friend swaps the map made when the page opened for the host's
@@ -384,6 +385,9 @@ function becomeGuest(data) {
   if (started) return;
   guest = true;
   setSwift(data.swift);
+  setWinter(data.winter);
+  setSeasons(data.seasons);
+  seasonClock = data.s ?? 0;
   writePrices();
   buildWorld(data.size, data.land, data.layout ?? 0, null, data.engine ?? false);
   players.push(...data.state.players.map(([name, color, team]) => makePlayer(name, color, team)));
@@ -410,11 +414,12 @@ function applyState(state) {
   applyCarts(state.carts);
   document.getElementById('unlimited').textContent = `Unlimited: ${unlimited ? 'on' : 'off'}`;
 
-  state.players.forEach(([, , , stock, upgrades, age, advancing, ringing, out, heroBack, snipeWait], i) => {
+  state.players.forEach(([, , , stock, upgrades, age, advancing, ringing, out, heroBack, snipeWait, tally], i) => {
     const player = players[i];
     const bought = upgrades.filter(key => !player.upgrades.has(key));
     const before = player.age;
     Object.assign(player, { stock, age, advancing, ringing, out, heroBack, snipeWait });
+    if (tally) [player.tally.earned, player.tally.slain, player.tally.razed] = tally;
     if (player === me) updateSnipeButton();
     if (age !== before) for (const b of buildings) if (b.type === 'townCenter' && b.owner === player) newHall(b);
     for (const key of bought) {
@@ -554,9 +559,9 @@ function applyState(state) {
     Object.assign(bear, { hp, swings, target: thing(target), net: { x, y: 0, z, rot }, path: moving ? [new THREE.Vector2(x, z)] : [] });
   }
 
-  for (const [x, y, z, muzzle, offset, splash, type, fire, victim, sx, sz] of document.hidden ? [] : state.shots) {
+  for (const [x, y, z, muzzle, offset, splash, type, fire, victim, sx, sz, dz] of document.hidden ? [] : state.shots) {
     const at = thing(victim);
-    if (at) shoot({ group: { position: new THREE.Vector3(x, y, z) }, muzzle, splash, type, fire }, at, offset, [sx, sz]);
+    if (at) shoot({ group: { position: new THREE.Vector3(x, y, z) }, muzzle, splash, type, fire }, at, offset, [sx, sz], dz ?? 0);
   }
 
   showStock();

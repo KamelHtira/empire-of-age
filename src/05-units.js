@@ -556,7 +556,9 @@ function trimGiants(taken) {
   for (let i = sites.length - 1; i >= 0; i--) {
     const site = sites[i];
     if (site.kind === 'giant' && site.town && !taken.includes(site.town)) {
-      scene.remove(...sites.splice(i, 1).flatMap(s => [s.group, s.bar]));
+      const [gone] = sites.splice(i, 1);
+      scene.remove(gone.group, gone.bar);
+      siteChanged(gone);
       cleared = true;
     }
   }

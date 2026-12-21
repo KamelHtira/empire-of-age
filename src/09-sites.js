@@ -249,6 +249,7 @@ function createSite(kind, x, z) {
   site.bar.position.z = z;
   scene.add(site.bar);
   sites.push(site);
+  siteChanged(site);
   return site;
 }
 
@@ -955,22 +956,38 @@ function scatterScenery(box = null, square = 0) {
   const land = (x, z) => shore(x, z) > 2.2;
   const meadow = (x, z, i) => land(x, z) && noise(x, z, 9, 2) < 0.62 && noise(x, z, 13, 8) + hash(i, 2) * 0.25 > 0.55;
   // grass tufts
-  scatter(2600, 1, [[0.09, 0.34, 0.09, 0x6fae4c, 0, 0.17, 0], [0.08, 0.24, 0.08, 0x5b9a40, -0.17, 0.12, 0.08], [0.08, 0.27, 0.08, 0x64a345, 0.15, 0.13, -0.1]],
-    [0xffffff, 0xe6f0d0, 0xc8e0b8], (x, z, i) => land(x, z) && noise(x, z, 7, 9) + hash(i, 3) * 0.3 > 0.55);
+  scatter(winter ? 1500 : 2600, 1, winter
+    ? [[0.07, 0.3, 0.07, 0xa39a74, 0, 0.15, 0], [0.07, 0.2, 0.07, 0x948b68, -0.17, 0.1, 0.08], [0.09, 0.07, 0.09, 0xe6eef4, 0, 0.33, 0], [0.07, 0.06, 0.07, 0xdbe6ee, -0.17, 0.23, 0.08]]
+    : [[0.09, 0.34, 0.09, 0x6fae4c, 0, 0.17, 0], [0.08, 0.24, 0.08, 0x5b9a40, -0.17, 0.12, 0.08], [0.08, 0.27, 0.08, 0x64a345, 0.15, 0.13, -0.1]],
+    winter ? [0xffffff, 0xeaeaea, 0xdcdcdc] : [0xffffff, 0xe6f0d0, 0xc8e0b8], (x, z, i) => land(x, z) && noise(x, z, 7, 9) + hash(i, 3) * 0.3 > 0.55);
   // flowers, in drifts of one colour
-  for (const [salt, petal] of [[2, 0xf4f1e6], [3, 0xf2c230], [4, 0xb98ae0]]) {
+  if (winter) {                                         // no flowers under the snow: low drifts, and a few holly berries
+    for (const [salt, berry] of [[2, 0xd63157], [3, 0xc23a3a]]) {
+      scatter(salt === 2 ? 240 : 90, salt, salt === 2
+        ? [[0.7, 0.18, 0.5, 0xdfe8ee, 0, 0.09, 0], [0.4, 0.14, 0.36, 0xeaf1f5, 0.3, 0.07, 0.16], [0.3, 0.1, 0.3, 0xd2dde6, -0.36, 0.05, -0.1]]
+        : [[0.36, 0.24, 0.36, 0x2f5a3a, 0, 0.12, 0], [0.3, 0.1, 0.3, 0xe2eaf0, 0, 0.27, 0], [0.07, 0.07, 0.07, berry, 0.16, 0.2, 0.12], [0.07, 0.07, 0.07, berry, -0.12, 0.18, 0.15]],
+        [0xffffff, 0xf2f2f2], (x, z, i) => meadow(x, z, i) && noise(x, z, 12, 30 + salt) > 0.5);
+    }
+  } else for (const [salt, petal] of [[2, 0xf4f1e6], [3, 0xf2c230], [4, 0xb98ae0]]) {
     scatter(170, salt, [[0.06, 0.22, 0.06, 0x4f8a3c, 0, 0.11, 0], [0.18, 0.12, 0.18, petal, 0, 0.27, 0],
       [0.06, 0.18, 0.06, 0x4f8a3c, 0.22, 0.09, 0.14], [0.14, 0.1, 0.14, petal, 0.22, 0.22, 0.14]], [0xffffff],
       (x, z, i) => meadow(x, z, i) && noise(x, z, 12, 30 + salt) > 0.6);
   }
   // pebbles and small stones
-  scatter(420, 5, [[0.34, 0.16, 0.28, 0x8f8f86, 0, 0.07, 0], [0.18, 0.11, 0.18, 0xa5a59a, 0.28, 0.05, 0.16]],
+  scatter(420, 5, winter
+    ? [[0.34, 0.16, 0.28, 0x8f8f86, 0, 0.07, 0], [0.18, 0.11, 0.18, 0xa5a59a, 0.28, 0.05, 0.16], [0.3, 0.05, 0.24, 0xe6eef4, 0, 0.17, 0]]
+    : [[0.34, 0.16, 0.28, 0x8f8f86, 0, 0.07, 0], [0.18, 0.11, 0.18, 0xa5a59a, 0.28, 0.05, 0.16]],
     [0xffffff, 0xd8d0c0], (x, z) => shore(x, z) > 0.6);
   // low shrubs
-  scatter(240, 6, [[0.6, 0.3, 0.55, 0x3d7a33, 0, 0.15, 0], [0.36, 0.22, 0.36, 0x4b8c3c, 0.12, 0.38, -0.05], [0.3, 0.2, 0.34, 0x356b2c, -0.34, 0.1, 0.2]],
-    [0xffffff, 0xe0ecc8], (x, z) => land(x, z) && noise(x, z, 10, 40) > 0.58);
+  scatter(240, 6, winter
+    ? [[0.6, 0.3, 0.55, 0x4a5a48, 0, 0.15, 0], [0.36, 0.22, 0.36, 0x56674f, 0.12, 0.38, -0.05], [0.3, 0.2, 0.34, 0x3f4e3f, -0.34, 0.1, 0.2],
+      [0.62, 0.1, 0.57, 0xe4ecf2, 0, 0.35, 0], [0.38, 0.08, 0.38, 0xdbe5ec, 0.12, 0.5, -0.05]]
+    : [[0.6, 0.3, 0.55, 0x3d7a33, 0, 0.15, 0], [0.36, 0.22, 0.36, 0x4b8c3c, 0.12, 0.38, -0.05], [0.3, 0.2, 0.34, 0x356b2c, -0.34, 0.1, 0.2]],
+    winter ? [0xffffff, 0xeaeaea] : [0xffffff, 0xe0ecc8], (x, z) => land(x, z) && noise(x, z, 10, 40) > 0.58);
   // reeds at the water's edge
-  scatter(320, 7, [[0.06, 0.7, 0.06, 0x8aa04a, 0, 0.35, 0], [0.06, 0.55, 0.06, 0x7c9440, 0.15, 0.27, 0.05], [0.1, 0.18, 0.1, 0x7a5230, 0, 0.7, 0]],
+  scatter(320, 7, winter
+    ? [[0.06, 0.7, 0.06, 0xb4a878, 0, 0.35, 0], [0.06, 0.55, 0.06, 0xa39868, 0.15, 0.27, 0.05], [0.1, 0.18, 0.1, 0x6b5a40, 0, 0.7, 0], [0.12, 0.05, 0.12, 0xe6eef4, 0, 0.8, 0]]
+    : [[0.06, 0.7, 0.06, 0x8aa04a, 0, 0.35, 0], [0.06, 0.55, 0.06, 0x7c9440, 0.15, 0.27, 0.05], [0.1, 0.18, 0.1, 0x7a5230, 0, 0.7, 0]],
     [0xffffff], (x, z) => shore(x, z) > 0.05 && noise(x, z, 6, 50) > 0.5,
     i => {                                              // only along the two banks
       const z = sown.z0 + hash(i, 7 + sown.salt, 22) * (sown.z1 - sown.z0);

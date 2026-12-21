@@ -28,7 +28,7 @@ function treeShape(x, z) {
 }
 
 const natureShapes = new Map();
-const natureMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+const natureMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, userData: { season: 'nature' } });
 function shapeOf(boxes) {
   const key = JSON.stringify(boxes);
   if (!natureShapes.has(key)) {
@@ -68,6 +68,7 @@ const METAL_ROCK = [[1.75, 0.55, 1.6, 0x454a52, 0, 0.27, 0], [1.2, 0.5, 1.1, 0x5
 // Chunky on purpose: there are thousands of them. A few shapes of each kind are built once and
 // shared, then turned and stretched so no two neighbours look alike.
 const CUBE = 0.2;
+const CORNER_LIGHT = [0.52, 0.7, 0.87, 1];       // how much light a corner keeps with 0 to 3 open sides
 // `make` sets cubes (x and z around the middle, y from the ground up); only faces that show are kept,
 // joined wherever neighbours are the same colour.
 function voxelShape(make, size = CUBE) {
@@ -80,15 +81,23 @@ function voxelShape(make, size = CUBE) {
       const beyond = [...at];
       beyond[axis] += side;
       if (cubes.has(key(beyond))) continue;
-      let crowd = 0;                                              // cubes hanging over the face darken it
-      for (const [i, j] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      // Ambient occlusion: every corner of the face is darker the more cubes crowd round it (the two beside it and the one
+      // diagonal), down to nearly black where a nook is closed on both sides. The corners are drawn smoothly into each
+      // other, so a leaf clump, a rock or a bush gets soft dark creases instead of flat blocks. Corners go [0,0] [1,0] [1,1] [0,1].
+      const solid = (du, dv) => {
         const beside = [...beyond];
-        beside[u] += i;
-        beside[v] += j;
-        if (cubes.has(key(beside))) crowd++;
-      }
+        beside[u] += du;
+        beside[v] += dv;
+        return cubes.has(key(beside)) ? 1 : 0;
+      };
+      const ao = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([i, j]) => {
+        const du = i ? 1 : -1, dv = j ? 1 : -1, a = solid(du, 0), b = solid(0, dv);
+        return a && b ? 0 : 3 - (a + b + solid(du, dv));
+      });
+      const flat = ao.every(level => level === ao[0]);
       if (!slices.has(at[axis])) slices.set(at[axis], new Map());
-      slices.get(at[axis]).set(`${at[u]} ${at[v]}`, { u: at[u], v: at[v], look: `${colour} ${Math.min(crowd, 2)}`, colour, crowd: Math.min(crowd, 2) });
+      // only faces that are lit the same all over are joined; the rest stay single so their corners keep their own shade
+      slices.get(at[axis]).set(`${at[u]} ${at[v]}`, { u: at[u], v: at[v], look: `${colour} ${flat ? ao[0] : `${at[u]},${at[v]}`}`, colour, ao });
     }
     for (const [d, faces] of slices) {
       for (const face of [...faces.values()].sort((a, b) => a.v - b.v || a.u - b.u)) {
@@ -99,7 +108,7 @@ function voxelShape(make, size = CUBE) {
         const row = j => Array.from({ length: w }, (_, i) => same(face.u + i, j)).every(Boolean);
         while (row(face.v + h)) h++;
         for (let i = 0; i < w; i++) for (let j = 0; j < h; j++) faces.delete(`${face.u + i} ${face.v + j}`);
-        tone.set(face.colour).multiplyScalar((1 - 0.16 * face.crowd) * (axis === 1 ? 1.12 : axis === 0 ? 0.82 : 1));
+        tone.set(face.colour).multiplyScalar(axis === 1 ? 1.12 : axis === 0 ? 0.82 : 1);
         const corners = [[0, 0], [w, 0], [w, h], [0, h]].map(([i, j]) => {
           const p = [0, 0, 0];
           p[axis] = d + (side > 0 ? 1 : 0);
@@ -107,10 +116,13 @@ function voxelShape(make, size = CUBE) {
           p[v] = face.v + j;
           return [(p[0] - 0.5) * size, p[1] * size, (p[2] - 0.5) * size];
         });
-        for (const i of side > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) {
+        const turned = face.ao[0] + face.ao[2] > face.ao[1] + face.ao[3];       // cut the square along its darker corners
+        const order = side > 0 ? (turned ? [1, 2, 3, 1, 3, 0] : [0, 1, 2, 0, 2, 3]) : (turned ? [1, 3, 2, 1, 0, 3] : [0, 2, 1, 0, 3, 2]);
+        for (const i of order) {
           position.push(...corners[i]);
           normal.push(axis === 0 ? side : 0, axis === 1 ? side : 0, axis === 2 ? side : 0);
-          color.push(tone.r, tone.g, tone.b);
+          const dark = nearGround(corners[i][1], GROUND_DARK.tree) * CORNER_LIGHT[face.ao[i]];       // the foot of a trunk or a bush sits in shade
+          color.push(tone.r * dark, tone.g * dark, tone.b * dark);
         }
       }
     }
@@ -698,6 +710,7 @@ const ROCK = 1, LAKE = 2, BLOCK = 2;
 // Hills are rounded: a flat top with grassy slopes all round, so they can be climbed from any side.
 // Each is { x, z, sx, sz, flat, slope, p, q }: sx and sz mirror its outline, p and q shape it.
 const HILL_HEIGHT = 3.2;
+const HILLS_ON = false;                   // the rounded grassy hills are switched off: cliffs and mountains stay (set true to bring them back)
 const solid = kind => kind > 0;
 let hills = [];
 function heightAt(x, z) {

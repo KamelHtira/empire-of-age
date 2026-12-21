@@ -1,5 +1,5 @@
 'use strict';
-// Part of the main game (and of tryout.html): the new figures worn over its units. Loaded after
+// Part of the game (game.html): the new figures worn over its units. Loaded after
 // all of the game's files; it wraps a few of their functions and changes none of the files themselves.
 (() => {
   const P = window.People, M = window.Moves, F = window.Fighters, R = window.Riders, H = window.Heroes, G = window.Guns;
@@ -56,6 +56,12 @@
     discoverer: team => {
       const fig = H.KINDS.discoverer.make(H.KINDS.discoverer.designs[2], team);
       fig.kits = kit(fig.f, ['hammer']);
+      if (fig.glow) {                                        // the lantern on his staff shines: a halo that swells as it gets dark
+        const halo = new THREE.Sprite(nightGlow.halo);
+        halo.position.copy(fig.glow.position);
+        halo.scale.setScalar(fig.glow.geometry.parameters.width * 14);
+        fig.staff.add(halo);
+      }
       return fig;
     },
   };
@@ -122,6 +128,15 @@
     unit.group.add(fig.root);
     hideOld(unit);
     drawTogether(unit);
+    if (unit.type === 'discoverer' && !lowGraphics) {          // and lights the ground round him
+      const pool = new THREE.Mesh(glowPlane, nightGlow.lamp);
+      pool.rotation.x = -Math.PI / 2;
+      pool.scale.setScalar(8 / grown);
+      pool.position.y = 0.08 / grown;
+      Object.assign(pool.userData, { tryout: true, noShadow: true });
+      pool.raycast = () => {};
+      unit.group.add(pool);
+    }
     unit.healthBar.position.y = (fig.h ? 2.75 : unit.type === 'discoverer' ? 2.5 : 2.25) / grown;
     animate(unit);
   }
@@ -343,23 +358,40 @@
     }
     for (const piece of [barrel, ...unit.wheels, ...unit.group.children.filter(o => !before.has(o))]) piece.traverse(o => { o.userData.unit = unit; });
   };
+  // The horse is not part of the gun's turn: it trots in from the side (or off to it) in the world, on a
+  // straight line, and only settles into the shafts as the gun finishes swinging round.
+  const SIDE_IN = 5.5, smooth = THREE.MathUtils.smoothstep;
   updateGunTeams = () => {
     for (const v of units) {
       if (!isGun(v)) continue;
       const left = (v.shift ?? 0) / GUN_SHIFT, shown = v.hitched ? 1 - left : left;      // 0: no horse at all
-      if (shown <= 0) { if (v.horses) v.horses.visible = false; continue; }
+      if (shown <= 0) { if (v.horses) v.horses.visible = false; if (v.team) v.team.prev = 0; continue; }
       if (!v.team) {
-        v.team = Object.assign(copy(`${v.type}Team`, v.owner.color), { dist: 0, last: v.group.position.clone() });
+        v.team = Object.assign(copy(`${v.type}Team`, v.owner.color), { dist: 0, prev: shown, last: v.group.position.clone() });
         v.team.root.traverse(o => { o.userData.unit = v; });
         v.group.add(v.horses = v.team.root);
       }
-      const { team } = v, at = v.group.position, moved = Math.hypot(at.x - team.last.x, at.z - team.last.z);
+      const { team } = v, at = v.group.position, moved = Math.hypot(at.x - team.last.x, at.z - team.last.z), root = team.root;
       team.last.copy(at);
       if (moved < 2) team.dist += moved;
-      team.root.visible = true;
-      team.root.position.z = -(1 - shown) * 3;                   // it trots in from ahead, and off again
-      const trotting = shown < 1 || (v.pace ?? 0) > 0.25;
-      R.move(team.h, shown < 1 ? shown * 1.2 : team.dist / G.TROT.speed, trotting ? G.TROT : null);
+      root.visible = true;
+      if (shown < 1) {
+        const side = (v.id ?? 0) % 2 ? 1 : -1, sx = side * SIDE_IN, sz = -1, len = Math.hypot(sx, sz);
+        const turn = (v.hitched ? v.turnTo : v.turnFrom) - v.group.rotation.y;           // the hitched pose, seen from the gun now
+        const c = Math.cos(turn), s = Math.sin(turn), x = sx * (1 - shown), z = sz * (1 - shown);
+        root.position.set(x * c + z * s, 0, -x * s + z * c);
+        // it faces the way it walks, and squares up to the shafts on arriving (or turns to leave at once)
+        const face = v.hitched ? Math.atan2(sx, sz) * (1 - smooth(shown, 0.3, 1)) : Math.atan2(-sx, -sz) * smooth(1 - shown, 0, 0.7);
+        root.rotation.y = turn + face;
+        root.scale.setScalar(Math.max(0.02, smooth(shown, 0, 0.25)));
+        team.dist += Math.abs(shown - team.prev) * len;
+      } else {
+        root.position.set(0, 0, 0);
+        root.rotation.y = 0;
+        root.scale.setScalar(1);
+      }
+      team.prev = shown;
+      R.move(team.h, team.dist / G.TROT.speed, shown < 1 || (v.pace ?? 0) > 0.25 ? G.TROT : null);
     }
     const button = menu.querySelector('[data-gun]');
     if (!button.hidden) setLabel(button, myGuns().every(u => !u.hitched) ? 'Hitch horse (G)' : 'Ready to fire (G)');

@@ -83,6 +83,7 @@ function damage(victim, attacker, part = 1) {
     if (victim.hp <= 0) die(victim);
     return;
   }
+  if (attacker.owner && victim.owner && isEnemy(victim, attacker)) victim.lastHit = attacker.owner;   // who gets the score if it falls
   if (isEnemy(victim, attacker)) {
     warn(victim.owner);
     answer(victim, attacker);
@@ -127,6 +128,7 @@ function die(victim) {
   const list = victim.type === 'bear' ? bears : units;
   if (!list.includes(victim)) return;
   list.splice(list.indexOf(victim), 1);
+  if (victim.lastHit && victim.owner && victim.lastHit.team !== victim.owner.team) victim.lastHit.tally.slain += worth(victim.type);
   if (victim.deer) {                                    // no falling over: it lies there as meat
     scene.remove(victim.group);
     if (!guest) {
@@ -369,30 +371,59 @@ function startAiming() {
   showMessage('Sharpshooter: click a bear or a guardian');
 }
 
+// Three things that make a swing fairer (each can be switched off for a comparison):
+//  refund: a swing that never lands (the target changed or was already dead) costs no reload
+//  slack: a hand blow lands only if the foe is still within reach plus this much when it falls (Infinity: always, as before)
+//  aimed: the giant's hammer comes down where his foe stood when he began, so that it can be run out of
+const COMBAT = { refund: true, slack: 0.7, aimed: true, small: 0.7, commit: true };
+// Small fighters (soldiers, horses, knights) keep to their foe: once a blow is begun it lands whatever the foe does,
+// and they run on after a runner meanwhile. Only the big ones (a bear) commit to a swing that can be dodged.
+const keepsOn = v => v.radius < COMBAT.small;
+// A blow with the hand (no bow, no gun): once the swing has begun the fighter stays where it stands until it is over
+const handUnit = v => !(v.range || rangeOf(v)) && !isGun(v) && !v.siege;
+const swinging = v => COMBAT.commit && v.swingLeft > 0 && v.target && v.aim === v.target && handUnit(v);
+
+// How far from a body's edge to the target's edge (a building is measured from its side, not its middle)
+function gapBetween(v, target) {
+  const from = v.group.position, to = target.group.position;
+  return target.half ? Math.max(Math.abs(to.x - from.x), Math.abs(to.z - from.z)) - target.half
+    : Math.hypot(to.x - from.x, to.z - from.z) - target.radius;
+}
+
 // Called off if they were told to do something else in the meantime
 function strike(v) {
   const victim = v.aim;
-  if (v.hp <= 0 || !alive(v) || v.target !== victim || !alive(victim)) return;
+  if (v.hp <= 0 || !alive(v)) return;
+  if (v.target !== victim || !alive(victim)) {                   // the blow is lost, but the wait for the next one need not be
+    if (COMBAT.refund) v.cooldown = 0;
+    return;
+  }
   if (v.type === 'discoverer' && heroClose(v, victim)) damage(victim, v);
   else if (v.range || rangeOf(v)) shoot(v, victim);
   else if (v.giant) slam(v, victim);
-  else damage(victim, v);
+  else if (victim.half || keepsOn(v) || gapBetween(v, victim) <= v.radius + (v.reach ?? 0.5) + COMBAT.slack) damage(victim, v);
+  else {                                                         // it stepped out of reach: the blow finds only air
+    const turn = v.group.rotation.y, at = v.group.position;
+    puff(at.x + Math.sin(turn) * (v.radius + 0.6), at.y + 0.3, at.z + Math.cos(turn) * (v.radius + 0.6), 3, 0xcfc6a8);
+  }
 }
 
 // The hammer catches everyone round where it lands, friends excepted
 function slam(v, victim) {
   const turn = v.group.rotation.y;
+  const aimed = COMBAT.aimed && v.slamAt;
   const at = victim.half ? { x: v.group.position.x + Math.sin(turn) * 3, z: v.group.position.z + Math.cos(turn) * 3 }
-    : { x: victim.group.position.x, z: victim.group.position.z };
-  const caught = [...bears, ...units.filter(u => isEnemy(v, u))].filter(o => o !== victim &&
+    : aimed ? v.slamAt : { x: victim.group.position.x, z: victim.group.position.z };
+  const caught = [...bears, ...units.filter(u => isEnemy(v, u))].filter(o => (aimed || o !== victim) &&
     Math.hypot(o.group.position.x - at.x, o.group.position.z - at.z) <= GIANT_SLAM + o.radius);
-  for (const other of [victim, ...caught]) if (other.hp > 0 && alive(other)) damage(other, v);
+  for (const other of victim.half || !aimed ? [victim, ...caught.filter(o => o !== victim)] : caught) if (other.hp > 0 && alive(other)) damage(other, v);
 }
 
 function updateCombat(dt) {
   for (const v of [...units, ...bears]) {
     v.cooldown = Math.max(0, v.cooldown - dt);
     if (v.lock > 0) v.lock -= dt;
+    if (v.swingLeft > 0) v.swingLeft -= dt;
     if (v.slowed > 0) v.slowed -= dt;
     v.fighting = false;
     if (v.type === 'mortar' && v.path.length) v.cooldown = Math.max(v.cooldown, MORTAR_SETUP);     // still to be set down
@@ -425,7 +456,9 @@ function updateCombat(dt) {
         v.cooldown = v.reload ?? ATTACK_COOLDOWN;
         v.swings = (v.swings ?? 0) + 1;
         v.windup = v.giant ? GIANT_WINDUP : WINDUP;
+        v.swingLeft = v.giant ? GIANT_WINDUP : SWING_TIME;
         v.aim = v.target;
+        v.slamAt = v.giant && !v.target.half ? { x: to.x, z: to.z } : null;
       }
     } else if (v.auto && v.stance === 'hold') {
       v.target = null;                      // it holds its ground: whoever is out of reach is not its business
@@ -436,6 +469,8 @@ function updateCombat(dt) {
     } else if ((v.type === 'bear' && distance > 20) || (v.auto && distance > 22)) {
       v.target = null;                      // lost interest
       v.path = [];
+    } else if (swinging(v)) {
+      // committed to the swing: it does not move until the whole swing is over, whatever the foe does
     } else if ((v.repath -= dt) <= 0) {
       v.repath = distance < 4 ? 0.12 : 0.4;          // close in, keep up with every step the foe takes
       approach(v);
@@ -466,6 +501,11 @@ function goAround(v, nx, nz, overlap) {
   pos.x -= nz * way * overlap; pos.z += nx * way * overlap;
 }
 
+// Two sizes for a body. The hard one is the real body: nobody is pushed closer than that, so a crowd can
+// squeeze through a gap. The soft one is personal space: where there is room, people standing about or
+// strolling ease apart to it, gently, and a moving crowd just overrides it. (On; tested with 40-64 soldiers only.)
+const BODY = { on: true, hard: 0.8, soft: 1.7, ease: 6 };        // sizes as a share of the two radii added up
+
 // Bodies are sorted into squares of ground, so each is compared only with those close by
 const CROWD_SQUARE = 2;
 function bumpCrowd(movers, dt) {
@@ -480,7 +520,7 @@ function bumpCrowd(movers, dt) {
   });
   for (let i = 0; i < movers.length; i++) {
     const { x, z } = movers[i].group.position;
-    const reach = (movers[i].radius + widest) * 0.88 + 0.5;            // with room for the pushes made on the way through
+    const reach = (movers[i].radius + widest) * (BODY.on ? BODY.soft : 0.88) + 0.5;            // with room for the pushes made on the way through
     for (let u = at(x - reach); u <= at(x + reach); u++) {
       for (let v = at(z - reach); v <= at(z + reach); v++) {
         for (const j of squares.get(u * 65536 + v) ?? []) if (j > i) bump(movers[i], movers[j], dt);
@@ -495,13 +535,19 @@ function bump(first, second, dt) {
   const a = first.group.position, b = second.group.position;
   const dx = b.x - a.x, dz = b.z - a.z;
   const d = Math.hypot(dx, dz);
-  const overlap = (first.radius + second.radius) * 0.88 - d;       // a little overlap is fine, as in a crowd
+  const sum = first.radius + second.radius;
+  let overlap = sum * (BODY.on ? BODY.hard : 0.88) - d, spare = false;       // a little overlap is fine, as in a crowd
+  if (overlap <= 0 && BODY.on && !firm(first) && !firm(second) && !first.fighting && !second.fighting && !first.target && !second.target     // nobody closing in on someone
+    && !(first.path.length && second.path.length)) {                          // room to spare: ease apart to personal space
+    overlap = sum * BODY.soft - d;
+    spare = true;
+  }
   if (overlap <= 0) return;
   if (first.farm && first.farm === second.farm) return;
   const nx = d ? dx / d : 1, nz = d ? dz / d : 0;
   if (firm(first) === firm(second)) {
-    const deep = d < (first.radius + second.radius) * 0.55;                        // nobody stands inside somebody else
-    const total = overlap * (deep ? 2 : first.fighting ? Math.min(1, dt * 1.5) : Math.min(1, dt * 12));      // otherwise a nudge, not a shove
+    const deep = d < sum * 0.55;                        // nobody stands inside somebody else
+    const total = overlap * (deep ? 2 : spare ? Math.min(1, dt * BODY.ease) : first.fighting ? Math.min(1, dt * 1.5) : Math.min(1, dt * 12));      // otherwise a nudge, not a shove
     const light = first.radius ** 2, heavy = second.radius ** 2;
     const ga = total * heavy / (light + heavy), gb = total * light / (light + heavy);     // a gun gives way less than a person
     a.x -= nx * ga; a.z -= nz * ga;
@@ -526,6 +572,7 @@ function updateVillagers(dt) {
   for (const v of movers) {
     if (!v.path.length) { v.groupSpeed = null; continue; }
     if (v.shift > 0) continue;                             // a gun waits while its horses come or go
+    if (swinging(v)) continue;                             // a swing is finished where it began
     const pos = v.group.position;
     const next = v.path[0];
     const dx = next.x - pos.x, dz = next.y - pos.z;
@@ -671,7 +718,7 @@ function drawFord(z) {
       color: [0x8f8d85, 0x76746c, 0xa9a596, 0x8a7a62, 0x6c6a63][Math.floor(luck(48) * 5)] });
     if (rim && luck(49) > 0.5) foam.push([x - w * 0.8, x + w * 0.8, sz + w * 0.4, sz + w * 0.4 + 0.14]);
   }
-  layRects(water, 0.045, new THREE.MeshLambertMaterial({ map: waterTile(0x74a9a6) }));
+  layRects(water, 0.045, new THREE.MeshLambertMaterial({ map: waterTile(0x74a9a6), userData: { season: 'water' } }));
   if (foam.length) layRects(foam, 0.055, new THREE.MeshLambertMaterial({ color: 0xd8eef0 }));
   const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
     new THREE.MeshLambertMaterial({ color: 0xffffff }), stones.length);
@@ -828,6 +875,9 @@ async function startGame(setup) {
   if (started || starting) return;
   starting = true;
   setSwift(setup.swift);
+  setWinter(setup.winter);
+  setSeasons(setup.seasons);
+  seasonClock = 0;
   writePrices();
   // a fresh layout for every game; an engine map that cannot be made fully reachable, or is too uneven for the towns,
   // is made again from the next seed (the best of the tries is kept)
@@ -891,6 +941,7 @@ function enterGame() {
   started = true;
   stayAwake();
   if (swift) showMessage('Swift game: everything 70% cheaper and faster');
+  else if (winter) showMessage('Winter map');
   document.getElementById('who').textContent = me.name;
   document.getElementById('lobby').hidden = true;
   paintMapLand();
@@ -1006,7 +1057,7 @@ function mapChoice() {
 }
 field('start').addEventListener('click', () => startGame({
   seats: lobby.seats.map((seat, i) => ({ name: (seat.name ?? '').trim(), conn: seat.conn, token: seat.token, ai: seat.ai ?? null, team: lobby.teams ? seat.team : i + 1 })),
-  unlimited: field('optUnlimited').checked, swift: field('optSwift').checked, fords: field('optFords').checked, guards: field('optGuards').checked,
+  unlimited: field('optUnlimited').checked, swift: field('optSwift').checked, winter: field('optWinter').checked, seasons: field('optSeasons').checked, fords: field('optFords').checked, guards: field('optGuards').checked,
   fog: field('optFog').checked, ...mapChoice(), land: field('optLand').checked,
 }));
 field('connect').addEventListener('click', () => joinOnline(field('joinName').value, field('joinCode').value));

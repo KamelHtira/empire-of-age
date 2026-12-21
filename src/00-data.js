@@ -64,7 +64,7 @@ const SPEED_UP = 1.15;
 const UPGRADE_NOTES = { libCarry: ' (carry 50% more)', libMaps: ' (+2 sight)', libHunting: ' (+25% meat)', libDrill: ' (train 20% faster)', libScholars: ' (ages 25% faster)', millPlough: ' (+15% food)', millSails: ' (+15% food)', cottonGin: ' (+25% gold)', towerHeight: ' (+3 range)', towerArrows: ' (shoots twice)',
   towerFire: ' (burning arrows)', fortressKeep: ' (+3 range)', fortressGuns: ' (cannon fire)', stoneWall: ' (tougher walls)', drawbridge: ' (bridges can be raised)', mineBraces: ' (wood per villager 0.1 \u2192 0.05/s)' };
 const TOWER = { range: 11, damage: 3.6, reload: 1.2 };
-const FORTRESS = { range: 14, damage: 6.3, reload: 1.2 };
+const FORTRESS = { range: 16, damage: 4.5, reload: 1.2, arrows: 5 };       // a volley of `arrows`, one more for every 5 people inside
 const HEAL_RANGE = 8;
 const HEAL_RATE = 4;            // health per second
 const BRIDGE_WIDTH = 4;         // two rows of river blocks
@@ -103,6 +103,7 @@ const COSTS = {
   blacksmith: { wood: 150 },
   tower: { wood: 60, gold: 80 },
   lighthouse: { wood: 120, gold: 50 },
+  outpost: { wood: 25, metal: 25 },
   healer: { wood: 120, gold: 40 },
   huntingLodge: { wood: 100 },
   library: { wood: 200, gold: 80 },
@@ -129,6 +130,8 @@ const COSTS = {
   musketeer: { food: 40, gold: 100, metal: 60 },            // also arrives by shipment
   knight: { food: 150, gold: 200, metal: 100 },             // very expensive, and four people's room
 };
+// What a unit, building or upgrade is worth in resources (the score counts with this)
+const worth = type => Object.entries(COSTS[type] ?? {}).reduce((sum, [kind, amount]) => sum + (kind === 'xp' ? 0 : amount), 0);
 // The town center climbs through these; 'cost' and 'time' are for reaching that age
 const AGES = [
   { name: 'Village' },
@@ -138,7 +141,7 @@ const AGES = [
 ];
 // Anything not listed is there from the start
 const AGE_OF = {
-  cottonFarm: 2, cottonGin: 3, barracks: 2, market: 2, bridge: 2, tower: 2, lighthouse: 2, soldier: 2, halberdier: 2, archer: 2,
+  cottonFarm: 2, cottonGin: 3, barracks: 2, market: 2, bridge: 2, tower: 2, lighthouse: 2, outpost: 1, soldier: 2, halberdier: 2, archer: 2,
   stable: 3, blacksmith: 3, healer: 3, horseman: 3, horseArcher: 3, stoneWall: 3, warboat: 2,
   boatTwin: 4, boatSails: 4, towerFire: 4, millSails: 4,
   fortress: 3, fortressKeep: 3, fortressGuns: 4, culverin: 4, ram: 4, mortar: 4, culverinWeapon: 4, ramWeapon: 4,
@@ -185,7 +188,7 @@ const STATS = {
   // Only good against buildings
   ram: { hp: 240, damage: 0, siege: 80, speed: 3, radius: 0.75, reload: MELEE_RELOAD },
   // Carried by two men and set down to fire: from very far it wrecks buildings, and cannot hurt anything that moves.
-  // Only the try-out can train it (village/ingame.js)
+  // Needs the figures in village/ingame.js to be drawn
   mortar: { hp: 90, damage: 0, siege: 120, speed: 2.2, radius: 0.65, range: 28, reload: 7 },
   // Sleeps somewhere on the map until a town feeds him. His hammer catches everyone round the blow
   giant: { hp: 1000, damage: 30, reach: 2.5, speed: MARCH_SPEED, radius: 1.1, reload: 2.17 },
@@ -239,6 +242,7 @@ const BUILDINGS = {
   mill: { size: 10, buildTime: 16 },
   dock: { size: 4, buildTime: 12 },
   lighthouse: { size: 3, buildTime: 18 },
+  outpost: { size: 2, buildTime: 8 },
   wall: { size: 2, buildTime: 3 },
   gate: { size: 2, buildTime: 4 },
   lumberCamp: { size: 3, buildTime: 8 },
@@ -254,13 +258,13 @@ const BUILDINGS = {
   healer: { size: 3, buildTime: 12 },
   huntingLodge: { size: 5, buildTime: 12 },
   library: { size: 7, buildTime: 24 },
-  fortress: { size: 8, buildTime: 40 },
+  fortress: { size: 12, buildTime: 60 },
   barracks: { size: 5, buildTime: 16 },
 };
 // How much battering each building takes
-const BUILDING_HP = { townCenter: 2400, fortress: 3500, house: 400, mill: 450, barracks: 800, dock: 500, wall: 300,
+const BUILDING_HP = { townCenter: 2400, fortress: 5000, house: 400, mill: 450, barracks: 800, dock: 500, wall: 300,
   gate: 300, lumberCamp: 300, miningCamp: 300, mine: 600, market: 600, cottonFarm: 450, bridge: 500, stable: 800, workshop: 800,
-  blacksmith: 700, tower: 800, healer: 450, lighthouse: 600, huntingLodge: 400, library: 900 };
+  blacksmith: 700, tower: 800, healer: 450, lighthouse: 600, outpost: 400, huntingLodge: 400, library: 900 };
 const ARROW_SPEED = 22;
 const BOW_SPEED = 15, BALL_SPEED = 11;  // archers' arrows and cannonballs are slower, so there is time to get clear
 // How steady each shooter's aim is; it drops with distance and against a target on the move
@@ -301,7 +305,8 @@ const COTTON_GIN = 1.25;                // the cotton gin: more gold from the co
 const SIGHT = { discoverer: 16, scout: 15, villager: 9, soldier: 10, halberdier: 10, archer: 11, horseman: 12, horseArcher: 12, knight: 12, musketeer: 12,
   boat: 10, warboat: 12, cannon: 10, culverin: 13, ram: 7, mortar: 10 };
 const BUILDING_SIGHT = { unfinished: 4, townCenter: 21, shooter: 5, barrier: 6, other: 9 };     // added to half its size, or to a tower's range
-const LIGHTHOUSE_SIGHT = 22, LIGHTHOUSE_WIDE = 31;      // twice the area from a hilltop
+// Outposts and lighthouses see 22 squares, 31 from a hilltop (twice the area). A lighthouse sees two and a half times the area over water.
+const LOOKOUT_SIGHT = 22, LOOKOUT_WIDE = 31, WATER_AREA = 2.5, SHORE_REACH = 8;
 const HIGH_BONUS = 1.25, HIGH_SIGHT = 4;
 // Hunting: a deer has 70 health, so a villager needs two arrows
 const HUNT_DAMAGE = 36, HUNT_RANGE = 8, DEER_FOOD = 100;
@@ -316,6 +321,15 @@ const LIBRARY = { carry: 1.5, sight: 2, meat: 0.25, training: 1.2, ages: 1.25 };
 const SWIFT_LEFT = 0.3;                 // what is left of a price or a wait
 const SWIFT_GATHER = 3, SWIFT_CARRY = 2;       // times faster at the work, times more carried each trip
 let swift = false;
+// A winter map: snow for ground and roofs, ice on the water. village/winter.js does the dressing (it replaces setWinter);
+// the game's own files only ask whether it is winter.
+let winter = false;
+function setWinter(on) { winter = Boolean(on); }
+// Seasons (village/seasons.js): a new season every 20 minutes of play, two days of ten minutes each. The host's clock is
+// sent to friends, who keep their own and are put right when theirs drifts.
+let seasons = false, seasonClock = 0;
+function setSeasons(on) { seasons = Boolean(on); }
+function seasonSync(clock) { }
 const gatherPace = () => swift ? SWIFT_GATHER : 1;
 const waitLeft = () => swift ? SWIFT_LEFT : 1;           // for waits that are fixed numbers
 const usualNumbers = new Map();                 // what the lists said before a swift game changed them

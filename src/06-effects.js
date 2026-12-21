@@ -107,7 +107,9 @@ const shots = [];               // arrows fired since the last message to friend
 
 
 // A shot flies to where its target stood when it was loosed, and never turns: whoever walks off is missed
-function shoot(attacker, victim, offset = 0, told) {
+function shoot(shooter, victim, offset = 0, told, dz = 0) {
+  // a building can set `shot` (its own damage and splash) just before each of a volley; the arrow keeps it
+  const attacker = shooter.shot ? Object.create(shooter, { damage: { value: shooter.shot.damage }, splash: { value: shooter.shot.splash } }) : shooter;
   const splash = Boolean(attacker.splash), heavy = splash || attacker.type === 'culverin';
   const lob = attacker.type === 'mortar';
   const speed = splash || lob ? BALL_SPEED : heavy ? 32 : ARCING.includes(attacker.type) ? BOW_SPEED : ARROW_SPEED;
@@ -121,11 +123,12 @@ function shoot(attacker, victim, offset = 0, told) {
     : attacker.fire ? box(0.18, 0.18, 0.8, 0xff7a1a) : box(0.08, 0.08, 0.7, 0xf5e6b8);
   mesh.position.copy(attacker.group.position).setY(attacker.group.position.y + (attacker.muzzle ?? 1));
   mesh.position.x += offset;
+  mesh.position.z += dz;
   scene.add(mesh);
   if (!guest && players.some(player => player.conn)) {
     const { x, y, z } = attacker.group.position;
     shots.push([x, y, z, attacker.muzzle ?? 1, offset, attacker.splash ?? 0, attacker.type ?? '', attacker.fire ? 1 : 0, victim.id,
-      Math.round(spot.x * 100) / 100, Math.round(spot.z * 100) / 100]);
+      Math.round(spot.x * 100) / 100, Math.round(spot.z * 100) / 100, dz]);
   }
   arrows.push({ mesh, attacker, victim, speed, spot, homes, from: mesh.position.clone(), flown: 0,
     arc: lob ? MORTAR_ARC : ARCING.includes(attacker.type) ? ARC : 0 });

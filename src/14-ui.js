@@ -4,11 +4,11 @@ const statsPanel = document.getElementById('stats');
 const BUILDING_NAMES = { fortress: 'Fortress', townCenter: 'Town center', house: 'House', mill: 'Mill',
   barracks: 'Barracks', dock: 'Dock', wall: 'Wall', gate: 'Gate',
   lumberCamp: 'Lumber camp', miningCamp: 'Mining camp', mine: 'Mine', market: 'Market', cottonFarm: 'Cotton farm', bridge: 'Bridge', stable: 'Stable',
-  workshop: 'Siege workshop', blacksmith: 'Blacksmith', tower: 'Watchtower', healer: "Healer's hut", lighthouse: 'Lighthouse', huntingLodge: 'Hunting lodge', library: 'Library' };
-const BUILDING_NOTES = { fortress: 'Shoots bears; people can shelter inside', lumberCamp: 'Villagers drop wood here', miningCamp: 'Villagers drop gold and metal here', mine: 'Send villagers inside to dig gold and iron; uses wood',
+  workshop: 'Siege workshop', blacksmith: 'Blacksmith', tower: 'Watchtower', healer: "Healer's hut", lighthouse: 'Lighthouse', outpost: 'Outpost', huntingLodge: 'Hunting lodge', library: 'Library' };
+const BUILDING_NOTES = { fortress: 'Looses volleys of arrows; people can shelter inside, and more of them means more arrows', lumberCamp: 'Villagers drop wood here', miningCamp: 'Villagers drop gold and metal here', mine: 'Send villagers inside to dig gold and iron; uses wood',
   market: `Sells 100 for ${SALE_GOLD} gold`, tower: 'Shoots bears that come close',
   huntingLodge: 'Hunters drop meat here: +25% food', library: 'Research that helps everyone',
-  healer: 'Heals units nearby', lighthouse: 'Sees far; twice the area from a hill' };
+  healer: 'Heals units nearby', lighthouse: 'Only by the water. Sees far; twice the area from a hill, two and a half times over water', outpost: 'Sees far; twice the area from a hill' };
 const TITLES = { giant: 'War giant', discoverer: 'Discoverer', culverin: 'Long cannon', mortar: 'Mortar', ram: 'Battering ram', villager: 'Villager', soldier: 'Soldier', archer: 'Archer', boat: 'Fishing boat', warboat: 'War boat',
   horseman: 'Horseman', horseArcher: 'Horse archer', cannon: 'Cannon', knight: 'Knight', musketeer: 'Musketeer', scout: 'Scout', bear: 'Bear', halberdier: 'Halberdier' };
 
@@ -689,15 +689,7 @@ tabs.addEventListener('click', e => {
 });
 
 // What building upgrades add to towers and mills
-const BUILDING_LOOKS = {
-  fortress: {
-    fortressKeep: [[2.4, 2, 2.2, 0xa8a49a, 0, 5.2, -0.4], [0.5, 0.7, 0.1, 0x3b5a7a, 0, 5.3, 0.72],
-      [2.9, 0.4, 2.7, 0x7a2e2e, 0, 6.4, -0.4], [2, 0.4, 1.8, 0x7a2e2e, 0, 6.8, -0.4],
-      [1.1, 0.4, 1, 0x7a2e2e, 0, 7.2, -0.4], [0.3, 0.6, 0.3, 0xf2c230, 0, 7.7, -0.4]],
-    fortressGuns: [-3.3, 3.3].flatMap(x => [-3.3, 3.3].flatMap(z => [
-      [0.9, 0.4, 0.9, 0x5c3d22, x, 3.85, z], [0.45, 0.45, 1.5, 0x222428, x, 4.2, z + Math.sign(z) * 0.5],
-      [1.72, 0.22, 1.72, 0xf2c230, x, 2.7, z]])),
-  },
+const BUILDING_LOOKS = {                  // the fortress is not here: its upgrades change how it fights, not how it looks
   cottonFarm: {
     cottonGin: [                          // a gin loft, a drive wheel, more bales and fuller plants
       [1.1, 0.8, 1.1, 0xd8b98a, 0, 3.2, -0.2], [1.4, 0.25, 1.4, 0x2a6bd4, 0, 3.72, -0.2],
@@ -767,24 +759,55 @@ function act(name) {
   issue({ type: 'action', building: building.id, name, walls: pickedWalls.map(w => w.id) });
 }
 
+// A fortress answers with a volley: several arrows loosed one after another from along its walls, at the nearest few foes.
+// The great keep makes each arrow hit harder, the cannon turrets make every fourth shot a cannon ball.
+function planVolley(fort, prey) {
+  const near = (u, x, z) => Math.hypot(u.group.position.x - x, u.group.position.z - z);
+  const foes = [...units.filter(u => isEnemy(fort, u) && near(u, fort.x, fort.z) <= fort.range),
+    ...bears.filter(b => !b.deer && near(b, fort.x, fort.z) <= fort.range)]
+    .sort((a, b) => near(a, fort.x, fort.z) - near(b, fort.x, fort.z)).slice(0, 3);
+  if (!foes.length) foes.push(prey);
+  const count = FORTRESS.arrows + Math.floor(fort.passengers.length / 5);
+  fort.cooldown = fort.reload;
+  fort.volley = Array.from({ length: count }, (_, i) => ({ wait: i * 0.08 + Math.random() * 0.05, prey: foes[i % foes.length], i }));
+}
+function fireVolley(fort, dt) {
+  if (!fort.volley.length) return;
+  const { upgrades } = fort.owner, ring = fort.half - 1;
+  for (const arrow of fort.volley) arrow.wait -= dt;
+  const ready = fort.volley.filter(a => a.wait <= 0);
+  fort.volley = fort.volley.filter(a => a.wait > 0);
+  for (const { prey, i } of ready) {
+    if (!(prey.hp > 0) || !alive(prey)) continue;
+    const cannon = upgrades.has('fortressGuns') && i % 4 === 3;
+    const damage = FORTRESS.damage + (upgrades.has('fortressKeep') ? 1.5 : 0);
+    fort.shot = { damage: cannon ? damage * 2.4 : damage, splash: cannon ? 2.5 : undefined };
+    // from the battlements on the side the foe is on, spread along it
+    const at = prey.half ? prey : prey.group.position;
+    const away = Math.atan2(at.x - fort.x, (prey.half ? prey.z : at.z) - fort.z) + (Math.random() - 0.5) * 1.1;
+    shoot(fort, prey, Math.sin(away) * ring, undefined, Math.cos(away) * ring);
+  }
+  fort.shot = null;
+}
+
 // Watchtowers shoot and healers mend, once built
 function updateSupport(building, dt) {
   if (building.owner.out) return;
   const { upgrades } = building.owner;
   if (building.type === 'tower' || building.type === 'fortress') {
     const fort = building.type === 'fortress';
+    if (fort) fireVolley(building, dt);
     building.cooldown = Math.max(0, building.cooldown - dt);
     if (building.cooldown) return;
     const prey = nearestFoe(building, building.x, building.z, building.range) ?? bears.find(bear => !bear.deer &&
       Math.hypot(bear.group.position.x - building.x, bear.group.position.z - building.z) <= building.range);
     if (!prey) return;
     building.cooldown = building.reload;
-    building.fire = !fort && upgrades.has('towerFire');
-    building.damage = (fort ? FORTRESS : TOWER).damage + building.passengers.length * 0.9 + (building.fire ? 1.8 : 0) +
-      (fort && upgrades.has('fortressKeep') ? 1.8 : 0);
-    building.splash = fort && upgrades.has('fortressGuns') ? 2.5 : undefined;     // cannon balls
+    if (fort) return planVolley(building, prey);
+    building.fire = upgrades.has('towerFire');
+    building.damage = TOWER.damage + building.passengers.length * 0.9 + (building.fire ? 1.8 : 0);
     shoot(building, prey);
-    if (fort || upgrades.has('towerArrows')) shoot(building, prey, 0.7);
+    if (upgrades.has('towerArrows')) shoot(building, prey, 0.7);
   } else if (building.type === 'healer') {
     for (const u of units) {
       if (u.water || u.hp >= u.maxHp || isEnemy(building, u)) continue;
@@ -974,6 +997,8 @@ function addMenuPictures() {
       return snap(all);
     },
     advance: () => snap(TOWN_HALLS[1]().group),
+    fortressKeep: () => building('fortress'),                     // the fortress looks the same after both of its upgrades
+    fortressGuns: () => building('fortress'),
     stoneWall: () => withUpgrades(['stoneWall'], () => snap(barrier('wall').group)),
     drawbridge: () => snap(createDrawbridge(8).group),
     mineBraces: () => snap(fromBoxes([[0.35, 2, 0.35, 0x8a6236, -0.9, 1, 0], [0.35, 2, 0.35, 0x8a6236, 0.9, 1, 0],

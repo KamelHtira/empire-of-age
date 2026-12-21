@@ -3,21 +3,42 @@
 // All points are Vector2 where (x, y) means world (x, z).
 const CORNER_MARGIN = 0.2;
 
-// Trees close together make a wall nobody walks through; cutting them down opens a way
+// Trees close together make a wall nobody walks through; cutting them down opens a way.
+// The rocks of gold and iron, berry bushes, a sleeping giant and the ruins are solid too: they are
+// stamped on the same map of squares, each with a body of its own size.
 let treeGrid = null;
 const TREE_BLOCK = 1.25;
+const SOLID_SITE = { giant: [2.1, 1.2], ruin: [2.6, 0] };   // sites that are walked round: reach, and how far the body sits towards +z (a post has a road through it)
+// How far the body of something reaches (0: walk through it). A crate stands where villagers queue, a fish in water.
+function solidOf(n) {
+  if (n.kind === 'wood') return TREE_BLOCK;
+  if (n.crate || n.fish || n.meat) return 0;
+  return n.kind === 'gold' || n.kind === 'metal' ? 1.8 : n.kind === 'food' ? 0.8 : 0;
+}
+const siteSolid = s => s.kind === 'giant' && s.done ? 0 : SOLID_SITE[s.kind]?.[0] ?? 0;
+// Squares are a unit apart, so even a bush marks one square: any point is within 0.72 of one
+const bodyOf = r => Math.max(r, 0.72);
+function eachSolid(visit, x0 = -Infinity, x1 = Infinity, z0 = -Infinity, z1 = Infinity) {
+  for (const n of nodes) {
+    const r = solidOf(n);
+    if (r > 0 && n.x >= x0 && n.x <= x1 && n.z >= z0 && n.z <= z1) visit(n.x, n.z, bodyOf(r));
+  }
+  for (const s of sites) {
+    const r = siteSolid(s);
+    if (r > 0 && s.x >= x0 && s.x <= x1 && s.z >= z0 && s.z <= z1) visit(s.x, s.z + SOLID_SITE[s.kind][1], bodyOf(r));
+  }
+}
 function treeCells() {
   if (treeGrid && treeGrid.length === CELLS * CELLS) return treeGrid;
   const grid = new Uint8Array(CELLS * CELLS), half = MAP_SIZE / 2;
-  for (const n of nodes) {
-    if (n.kind !== 'wood') continue;
-    for (let j = Math.ceil(n.z - TREE_BLOCK); j <= n.z + TREE_BLOCK; j++) {
-      for (let i = Math.ceil(n.x - TREE_BLOCK); i <= n.x + TREE_BLOCK; i++) {
+  eachSolid((x, z, reach) => {
+    for (let j = Math.ceil(z - reach); j <= z + reach; j++) {
+      for (let i = Math.ceil(x - reach); i <= x + reach; i++) {
         const cx = i + half, cz = j + half;
-        if (cx >= 0 && cz >= 0 && cx < CELLS && cz < CELLS && Math.hypot(i - n.x, j - n.z) <= TREE_BLOCK) grid[cz * CELLS + cx] = 1;
+        if (cx >= 0 && cz >= 0 && cx < CELLS && cz < CELLS && Math.hypot(i - x, j - z) <= reach) grid[cz * CELLS + cx] = 1;
       }
     }
-  }
+  });
   return treeGrid = grid;
 }
 function treeBlocked(x, z) {
@@ -202,9 +223,21 @@ function groundChanged(b) {
 
 // Only trees stand in the way: a new one is noted like a building
 function nodeAdded(kind, x, z) {
-  if (kind !== 'wood') return;
+  if (kind !== 'wood' && kind !== 'gold' && kind !== 'metal' && kind !== 'food') return;
   treeGrid = null;
-  groundChanged({ x, z, half: TREE_BLOCK });
+  groundChanged({ x, z, half: kind === 'wood' ? TREE_BLOCK : 1.5 });
+}
+
+// A site came, went or changed: the squares round it are looked at again
+function siteChanged(site) {
+  treeGrid = null;
+  groundChanged({ x: site.x, z: site.z, half: (SOLID_SITE[site.kind]?.[0] ?? 2) + 2 });
+}
+
+// Something solid that is not a tree ran out (a mine, a bush): its squares open again
+function solidGone(node) {
+  treeGrid = null;
+  groundChanged({ x: node.x, z: node.z, half: 1.5 });
 }
 
 function navGridFor(side) {
@@ -313,12 +346,13 @@ function treeFelled(tree) {
     return;
   }
   patchGrids();
-  const half = MAP_SIZE / 2, near = nodes.filter(n => n.kind === 'wood' && Math.abs(n.x - tree.x) <= 3 && Math.abs(n.z - tree.z) <= 3);
+  const half = MAP_SIZE / 2, near = [];
+  eachSolid((x, z, reach) => near.push({ x, z, reach }), tree.x - 5, tree.x + 5, tree.z - 5, tree.z + 5);
   const freed = [];
   for (let z = Math.ceil(tree.z - TREE_BLOCK); z <= tree.z + TREE_BLOCK; z++) {
     for (let x = Math.ceil(tree.x - TREE_BLOCK); x <= tree.x + TREE_BLOCK; x++) {
       const i = x + half, j = z + half, at = j * CELLS + i;
-      if (i < 1 || j < 1 || i >= CELLS - 1 || j >= CELLS - 1 || !treeGrid[at] || near.some(n => Math.hypot(x - n.x, z - n.z) <= TREE_BLOCK)) continue;
+      if (i < 1 || j < 1 || i >= CELLS - 1 || j >= CELLS - 1 || !treeGrid[at] || near.some(n => Math.hypot(x - n.x, z - n.z) <= n.reach)) continue;
       treeGrid[at] = 0;
       freed.push([at, x, z]);
     }
@@ -702,7 +736,7 @@ function sailPath(start, goal) {
 // fires, turns slowly, and its crew can only push it a few steps. Changing takes a moment either way.
 const GUNS = ['cannon', 'culverin'];
 const isGun = v => GUNS.includes(v.type);
-const GUN_ROOM = 4.2, GUN_SHIFT = 1.5, GUN_HITCHED = 1.7, GUN_PUSH = 0.6, GUN_SHORT = 30, GUN_TURN = 1.2;
+const GUN_ROOM = 4.2, GUN_SHIFT = 1.0, GUN_HITCHED = 1.7, GUN_PUSH = 0.6, GUN_SHORT = 30, GUN_TURN = 1.2;
 const wrapAngle = a => Math.atan2(Math.sin(a), Math.cos(a));
 const turnToward = (from, to, most) => from + THREE.MathUtils.clamp(wrapAngle(to - from), -most, most);
 const angleTo = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
@@ -1307,6 +1341,7 @@ function updateFarms(dt) {
       farm.pending -= whole;
       farm.made = (farm.made ?? 0) + whole;
       farm.owner.stock[place.kind] += whole;
+      farm.owner.tally.earned += whole;
       showStock();
       puff(pos.x, 1.6, pos.z, 1, place.sparkle);         // a little sparkle of what was made
     }

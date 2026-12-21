@@ -133,12 +133,20 @@ function setLowGraphics(on) {
 document.getElementById('lowGraphics').addEventListener('change', e => setLowGraphics(e.target.checked));
 document.getElementById('graphicsButton').addEventListener('click', e => { e.target.blur(); setLowGraphics(!lowGraphics); });
 showGraphicsChoice();
+// The same choice as in the Gallery, one click away while playing: each press goes on to the next look
+const lightButton = document.getElementById('lightButton');
+lightButton.textContent = `Light: ${LIGHTS[lightNow].name}`;
+lightButton.addEventListener('click', e => {
+  e.target.blur();
+  const keys = Object.keys(LIGHTS);
+  pickLight(keys[(keys.indexOf(lightNow) + 1) % keys.length]);
+});
 
 // ---------- The Gallery ----------
 // Every building and every design of it, standing on the ground as it would in a game
 let gallery = null;                             // { items, chosen } while it is open
 const GALLERY_TYPES = ['house', 'mill', 'townCenter', 'barracks', 'lumberCamp', 'miningCamp', 'market', 'stable',
-  'workshop', 'blacksmith', 'tower', 'healer', 'huntingLodge', 'library', 'cottonFarm', 'fortress', 'dock', 'mine', 'lighthouse'];
+  'workshop', 'blacksmith', 'tower', 'healer', 'huntingLodge', 'library', 'cottonFarm', 'fortress', 'dock', 'mine', 'lighthouse', 'outpost'];
 
 const titleOf = type => (menu.querySelector(`[data-build="${type}"] span`)?.textContent ??
   menu.querySelector(`[data-build="${type}"]`)?.textContent ?? type).split(/[\n(]/)[0].trim();
@@ -540,7 +548,7 @@ renderer.setAnimationLoop(() => {
     else for (let i = 0, n = Math.max(1, Math.ceil(step * lab.speed / 0.05)); i < n; i++) frame(step * lab.speed / n);
   } else frame(step);
   updateLab(step);
-  updateLight();
+  updateLight(step);
   lap('light');
   updateDiscs();
   updateInstances();

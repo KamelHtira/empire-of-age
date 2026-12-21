@@ -8,7 +8,40 @@ let FOG_CELLS = MAP_SIZE / FOG_CELL;
 const FOG_DARK = 0, FOG_DIM = 115, FOG_CLEAR = 255;
 const CHART = 40;                // the undiscovered land comes in squares this big
 let fogPixels, fogTexture;
-const fogUniforms = { fogMap: { value: null }, fogAmount: { value: 0 }, mapSize: { value: MAP_SIZE } };
+const fogUniforms = { fogMap: { value: null }, fogAmount: { value: 0 }, mapSize: { value: MAP_SIZE }, nightAmount: { value: 0 }, snowAmount: { value: 0 },
+  autumnAmount: { value: 0 }, summerAmount: { value: 0 }, iceAmount: { value: 0 },
+  cloudMap: { value: null }, cloudShift: { value: new THREE.Vector2() }, cloudAmount: { value: 0 },
+  hazeColor: { value: new THREE.Vector3(0.8, 0.86, 1) }, hazeNear: { value: 30 }, hazeFar: { value: 90 }, hazeAmount: { value: 0 } };
+
+// The sky's own doing: cloud shadows drifting over the land, and haze that thickens with distance. The picture of the
+// clouds is a small seamless noise, laid over the world and slid along by the wind.
+fogUniforms.cloudMap.value = (() => {
+  const size = 128, lattice = 8, canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const paint = canvas.getContext('2d'), image = paint.createImageData(size, size);
+  const grid = new Float32Array(lattice * lattice).map(() => Math.random());
+  const at = (x, y, period) => grid[((y % period) + period) % period * lattice + ((x % period) + period) % period];
+  const noise = (x, y, period) => {                 // smooth value noise that repeats every `period` cells
+    const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const top = at(x0, y0, period) + (at(x0 + 1, y0, period) - at(x0, y0, period)) * sx;
+    const bottom = at(x0, y0 + 1, period) + (at(x0 + 1, y0 + 1, period) - at(x0, y0 + 1, period)) * sx;
+    return top + (bottom - top) * sy;
+  };
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size, v = y / size;
+      const level = 0.6 * noise(u * 4, v * 4, 4) + 0.28 * noise(u * 8, v * 8, 8) + 0.12 * noise(u * 8 + 3.3, v * 8 + 1.7, 8);
+      image.data.set([level * 255, level * 255, level * 255, 255], (y * size + x) * 4);
+    }
+  }
+  paint.putImageData(image, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  return texture;
+})();
+// Other files (the seasons) lean on these: how much haze and cloud, and a tint for the haze
+let hazeBoost = 1, cloudBoost = 0.85;
+const hazeTint = new THREE.Color(1, 1, 1);
 function makeFog() {
   fogTexture?.dispose();
   FOG_CELLS = MAP_SIZE / FOG_CELL;
@@ -21,14 +54,113 @@ function makeFog() {
 }
 makeFog();
 
-THREE.Material.prototype.onBeforeCompile = shader => {
+// The seasons are done here, on the surfaces, so a change can spread bit by bit: patches of snow growing over the ground
+// and the water, roofs filling up, leaves turning tree by tree. Which surface a material is comes from its userData:
+// season 'ground', 'water' or 'nature' (trees, bushes, grass), or `snow` (a cover from 0 to 1) for roofs.
+const SEASON_PRELUDE = `
+uniform float snowAmount;
+uniform float autumnAmount;
+uniform float summerAmount;
+uniform float iceAmount;
+uniform sampler2D cloudMap;
+uniform vec2 cloudShift;
+uniform float cloudAmount;
+uniform vec3 hazeColor;
+uniform float hazeNear;
+uniform float hazeFar;
+uniform float hazeAmount;
+varying float vDepth;
+uniform float snowCover;
+uniform float seasonKind;
+uniform sampler2D iceMap;
+float sHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float sNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(sHash(i), sHash(i + vec2(1.0, 0.0)), f.x), mix(sHash(i + vec2(0.0, 1.0)), sHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+`;
+const SEASON_CODE = `
+  if (seasonKind > 0.5) {
+    vec3 sc = diffuseColor.rgb;
+    float sLum = dot(sc, vec3(0.299, 0.587, 0.114));
+    float sSpread = max(sc.r, max(sc.g, sc.b)) - min(sc.r, min(sc.g, sc.b));
+    float lookUp = 1.0;
+#ifndef FLAT_SHADED
+    lookUp = dot(normalize(vNormal), normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
+#endif
+    if (seasonKind < 1.5) {
+#ifdef USE_MAP
+      vec2 cell = floor(vMapUv * vec2(textureSize(map, 0)));
+#else
+      vec2 cell = floor(vMapSpot * 6.0);
+#endif
+      float luck = sHash(cell);
+      float flake = smoothstep(0.72, 0.9, lookUp) * step(luck, snowCover * snowAmount);
+      sc = mix(sc, vec3(0.78, 0.84, 0.9) * (0.93 + 0.1 * luck), flake);
+    } else if (seasonKind < 2.5) {
+      float grain = sHash(floor(vMapSpot * 2.0));
+      float grass = smoothstep(0.15, 0.5, (sc.g - sc.r) / max(sc.g, 0.001));
+      float nA = 0.7 * sNoise(vMapSpot / 9.0 + 31.0) + 0.3 * sNoise(vMapSpot / 2.5);
+      float turn = smoothstep(nA - 0.1, nA + 0.1, autumnAmount * 1.25 - 0.05) * grass;
+      sc = mix(sc, vec3(0.2, 0.15, 0.035) * (0.65 + 2.0 * sLum), turn);
+      sc = mix(sc, sc * vec3(1.12, 1.03, 0.7), grass * summerAmount * 0.55);
+      float n = 0.62 * sNoise(vMapSpot / 7.0) + 0.28 * sNoise(vMapSpot / 2.2) + 0.1 * grain;
+      float cover = smoothstep(n - 0.06, n + 0.06, snowAmount * 1.2 - 0.1);
+      cover *= 1.0 - 0.45 * smoothstep(0.26, 0.4, sLum);
+      sc = mix(sc, vec3(0.5, 0.58, 0.66) * (0.92 + 0.16 * grain), cover);
+    } else if (seasonKind < 3.5) {
+      vec2 cell = floor(vMapSpot * 6.0);
+      float luck = sHash(cell);
+      float treeN = sHash(floor(vMapSpot / 2.6));
+      if (sc.g - sc.b > 0.09 && sc.g > sc.r) {
+        float turn = smoothstep(treeN - 0.2, treeN + 0.1, autumnAmount * 1.25);
+        float q = sHash(cell + 3.0);
+        vec3 leaf = q < 0.3 ? vec3(0.52, 0.12, 0.02) : q < 0.6 ? vec3(0.7, 0.28, 0.03) : q < 0.85 ? vec3(0.62, 0.45, 0.05) : vec3(0.3, 0.08, 0.02);
+        sc = mix(sc, leaf * (0.85 + 0.3 * luck), turn);
+        sc = mix(sc, sc * vec3(1.2, 1.04, 0.6), summerAmount * 0.5);
+      }
+      float flake = smoothstep(0.72, 0.9, lookUp) * (1.0 - smoothstep(0.1, 0.15, sSpread)) * step(luck, 0.92 * snowAmount);
+      sc = mix(sc, vec3(0.78, 0.84, 0.9) * (0.93 + 0.1 * luck), flake);
+    } else {
+      float n = 0.7 * sNoise(vMapSpot / 5.0) + 0.3 * sNoise(vMapSpot / 1.6);
+      float freeze = smoothstep(n - 0.05, n + 0.05, iceAmount * 1.15 - 0.05);
+      sc = mix(sc, texture2D(iceMap, vMapSpot / 8.0).rgb, freeze);
+    }
+    diffuseColor.rgb = sc;
+  }`;
+// Shadows of clouds: patches where the sunlight is cut, a little cooler and darker, sliding over everything the sun lights
+const CLOUD_CODE = `
+  if (cloudAmount > 0.0) {
+    float cloud = smoothstep(0.43, 0.6, texture2D(cloudMap, vMapSpot * 0.02 + cloudShift).r) * cloudAmount;
+    diffuseColor.rgb *= vec3(1.0 - 0.3 * cloud, 1.0 - 0.23 * cloud, 1.0 - 0.08 * cloud);
+  }`;
+const ICE_FALLBACK = new THREE.DataTexture(new Uint8Array([170, 205, 224, 255]), 1, 1);
+ICE_FALLBACK.colorSpace = THREE.SRGBColorSpace;
+ICE_FALLBACK.needsUpdate = true;
+let seasonIce = null;            // the picture of cracked ice (village/seasons.js)
+const seasonKindOf = material => {
+  const kind = material?.userData?.season;
+  return kind === 'ground' ? 2 : kind === 'nature' ? 3 : kind === 'water' ? 4 : material?.userData?.snow ? 1 : 0;
+};
+THREE.Material.prototype.onBeforeCompile = function (shader) {
   if (!shader.vertexShader.includes('#include <project_vertex>')) return;     // health bars stay bright
   Object.assign(shader.uniforms, fogUniforms);
-  shader.vertexShader = 'varying vec2 vMapSpot;\n' + shader.vertexShader.replace('#include <project_vertex>',
-    '#include <project_vertex>\n  vec4 mapSpot = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\n  mapSpot = instanceMatrix * mapSpot;\n#endif\n  vMapSpot = (modelMatrix * mapSpot).xz;');
-  shader.fragmentShader = 'uniform sampler2D fogMap;\nuniform float fogAmount;\nuniform float mapSize;\nvarying vec2 vMapSpot;\n' +
+  shader.vertexShader = 'varying vec2 vMapSpot;\nvarying float vDepth;\n' + shader.vertexShader.replace('#include <project_vertex>',
+    '#include <project_vertex>\n  vDepth = -mvPosition.z;\n  vec4 mapSpot = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\n  mapSpot = instanceMatrix * mapSpot;\n#endif\n  vMapSpot = (modelMatrix * mapSpot).xz;');
+  // At night colours drain towards a cool grey (the eye loses colour in the dark). Only lit surfaces: the colour of
+  // a window, a flame or a pool of lamplight is added afterwards and keeps its warmth.
+  if (shader.fragmentShader.includes('#include <lights_lambert_fragment>')) {
+    // Winter: the faces that look up on a material marked `userData.snow` (roofs, ledges) are dusted white in patches
+    shader.uniforms.snowCover = { value: this?.userData?.snow ?? 0 };
+    shader.uniforms.seasonKind = { value: seasonKindOf(this) };
+    shader.uniforms.iceMap = { value: seasonIce ?? ICE_FALLBACK };
+    shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>',
+      '#include <color_fragment>\n' + SEASON_CODE + CLOUD_CODE + '\n  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114))) * vec3(0.86, 0.96, 1.1), nightAmount);');
+  }
+  shader.fragmentShader = 'uniform sampler2D fogMap;\nuniform float fogAmount;\nuniform float mapSize;\nuniform float nightAmount;\nvarying vec2 vMapSpot;\n' + SEASON_PRELUDE +
     shader.fragmentShader.replace(/}\s*$/,
-      `  vec4 dark = texture2D(fogMap, vMapSpot / mapSize + 0.5);\n  gl_FragColor.rgb *= mix(1.0, dark.r, fogAmount) * (1.0 - dark.g);\n}`);
+      `  gl_FragColor.rgb = mix(gl_FragColor.rgb, hazeColor, smoothstep(hazeNear, hazeFar, vDepth) * hazeAmount);\n  vec4 dark = texture2D(fogMap, vMapSpot / mapSize + 0.5);\n  gl_FragColor.rgb *= mix(1.0, dark.r, fogAmount) * (1.0 - dark.g);\n}`);
 };
 
 const scene = new THREE.Scene();
@@ -51,30 +183,64 @@ document.body.appendChild(renderer.domElement);
 // ---------- Light ----------
 // Two lights make a day: the sun, which throws the shadows, and the sky, which fills them in with
 // its own colour. The looks are tried out in the Gallery. Only this screen is affected.
+// The sun is warm and the shade is cool, so a wall in shadow turns blue instead of just grey. `exposure` is how
+// bright the picture is made before the tone curve (below) gently rolls the brightest parts off.
 const LIGHTS = {
   classic: { name: 'Plain', sky: 0xffffff, earth: 0xffffff, fill: 1.2, sun: 0xffffff, power: 1.6, from: [10, 20, 5] },
-  sunny: { name: 'Sunny day', sky: 0xc4dcff, earth: 0x8a7656, fill: 1.3, sun: 0xffe6bd, power: 2.3, from: [-12, 16, 11], shadows: true },
-  sunset: { name: 'Sunset', sky: 0xb4a6e0, earth: 0x8a6048, fill: 1.55, sun: 0xffa45c, power: 3.4, from: [-20, 12, 14], shadows: true },
-  night: { name: 'Night', sky: 0x6076c0, earth: 0x1c2028, fill: 0.75, sun: 0x9db6ff, power: 0.8, from: [9, 18, 10], shadows: true, windows: 1 },
+  sunny: { name: 'Sunny day', sky: 0x9cc0ff, earth: 0x7a6a4c, fill: 1.1, sun: 0xffd49a, power: 2.7, from: [-14, 13, 11], shadows: true, exposure: 1 },
+  sunset: { name: 'Sunset', sky: 0x9a92e2, earth: 0x7e5642, fill: 1.55, sun: 0xff9448, power: 3.6, from: [-20, 9, 14], shadows: true, exposure: 1.03, windows: 0.35 },
+  night: { name: 'Night', sky: 0x4c60b8, earth: 0x1c2028, fill: 0.62, sun: 0xa4bcff, power: 1.25, from: [9, 8, 10], shadows: true, windows: 1, exposure: 1.3 },
+  cycle: { name: 'Day cycle', sky: 0x9cc0ff, earth: 0x7a6a4c, fill: 1.1, sun: 0xffd49a, power: 2.7, from: [-14, 13, 11], shadows: true, exposure: 1, cycle: true },
 };
 const LIGHT = 'empireLight';
 let lightNow = (() => { try { return localStorage.getItem(LIGHT); } catch { return null; } })();
-if (!Object.hasOwn(LIGHTS, lightNow ?? '')) lightNow = 'sunny';
+if (!Object.hasOwn(LIGHTS, lightNow ?? '')) lightNow = 'cycle';       // until a look is picked, the day goes round
 
 const skyLight = new THREE.HemisphereLight();
 const sun = new THREE.DirectionalLight();
 scene.add(skyLight, sun, sun.target);
 renderer.shadowMap.enabled = !lowGraphics;                  // lower graphics has no shadows at all
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// Colours below about four fifths of full stay exactly as drawn; only what would burn out to flat white is
+// rolled off, so sunlit roofs and stone keep their shape. (Neutral does not wash colours out the way film curves do.)
+renderer.toneMapping = THREE.NeutralToneMapping;
 sun.shadow.mapSize.setScalar(2048);
 sun.shadow.bias = -0.0005;
 sun.shadow.normalBias = 0.04;
 const windowMaterials = new Set();             // those with windows that can be lit
+// A cool light from the other side of the moon: it only shows at night, and catches the edges of roofs and walls
+const rimLight = new THREE.DirectionalLight(0x7a98ff, 0);
+scene.add(rimLight);
 const sunFrom = new THREE.Vector3();
 
-function setLight(key) {
-  const look = LIGHTS[key];
-  lightNow = key;
+// ---- A day that goes round ----
+// The sun climbs and sets, and the look is mixed between these stops by how high it is: 1 is straight up,
+// 0 the horizon, below that it is night. The moon takes over a little under the horizon.
+const DAY_LENGTH = 10 * 60;                  // seconds for a whole day
+const DAY_START = 0.07;                      // matches begin in the morning (part of the way round)
+const TWILIGHT = { sky: 0x7a6cc0, earth: 0x3a3040, fill: 1.0, sun: 0xd88aa0, power: 1.4, exposure: 1.06 };
+const GAME_NIGHT = { ...LIGHTS.night, fill: 0.72, power: 1.25, exposure: 1.3 };      // dark, but you can still play
+const DAY_STOPS = [[-0.22, GAME_NIGHT], [-0.03, TWILIGHT], [0.13, LIGHTS.sunset], [0.5, LIGHTS.sunny]];
+let dayTime = 0, dayTick = 0, glowTick = 0, wasStarted = false;
+let darkness = 0, windowGlow = 0;            // how dark it is (0 to 1) and how brightly the windows shine
+function dayNow() {
+  const a = (DAY_START + dayTime / DAY_LENGTH) * Math.PI * 2;
+  const e = Math.max(-1, Math.min(1, Math.sin(a) * 0.8 + 0.4));
+  let i = 0;
+  while (i < DAY_STOPS.length - 2 && e > DAY_STOPS[i + 1][0]) i++;
+  const [e0, from] = DAY_STOPS[i], [e1, to] = DAY_STOPS[i + 1], t = THREE.MathUtils.smoothstep(e, e0, e1);
+  const mix = (x, y) => x + (y - x) * t, tint = key => new THREE.Color(from[key]).lerp(new THREE.Color(to[key]), t);
+  const dark = 1 - THREE.MathUtils.smoothstep(e, -0.1, 0.25);
+  return {
+    sky: tint('sky'), earth: tint('earth'), sun: tint('sun'), fill: mix(from.fill, to.fill), exposure: mix(from.exposure ?? 1, to.exposure ?? 1),
+    // the light is weakest as it changes hands between sun and moon, so the shadows turning over cannot be seen
+    power: mix(from.power, to.power) * (0.3 + 0.7 * THREE.MathUtils.smoothstep(Math.abs(e), 0, 0.07)),
+    from: e > 0 ? [-Math.cos(a) * 22 - 4, 4 + 15 * e, 12] : [9 + Math.cos(a) * 5, 8, 10],       // the moon hangs low, so its shadows are long
+    shadows: true, windows: dark, dark,
+  };
+}
+
+function applyLook(look) {
   skyLight.color.set(look.sky);
   skyLight.groundColor.set(look.earth);
   skyLight.intensity = look.fill;
@@ -83,17 +249,149 @@ function setLight(key) {
   sunFrom.set(...look.from).setLength(60);
   sun.position.copy(sunFrom);
   sun.castShadow = Boolean(look.shadows);
-  for (const material of windowMaterials) material.emissiveIntensity = look.windows ?? 0;
+  renderer.toneMappingExposure = look.exposure ?? 1;
+  windowGlow = look.windows ?? 0;
+  darkness = look.dark ?? windowGlow;
+  rimLight.position.set(-sunFrom.x, 16, -sunFrom.z).setLength(60);
+  rimLight.intensity = darkness * 0.75;
+  for (const material of windowMaterials) material.emissiveIntensity = windowGlow;
+}
+function setLight(key) {
+  lightNow = key;
+  applyLook(LIGHTS[key].cycle ? dayNow() : LIGHTS[key]);
 }
 function pickLight(key) {
   setLight(key);
   try { localStorage.setItem(LIGHT, key); } catch { /* private windows may refuse */ }
+  const button = document.getElementById('lightButton');
+  if (button) button.textContent = `Light: ${LIGHTS[key].name}`;
 }
 setLight(lightNow);
 
+// ---- Lights that shine in the dark ----
+// Warm soft pictures laid on the ground (or hung in the air) that add light instead of taking it away. They share
+// three materials, so one number a frame brightens every lamp and window-pool in the game; they are off by day.
+const glowPlane = new THREE.PlaneGeometry(1, 1);
+const glowMap = (() => {
+  const size = 64, canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const context = canvas.getContext('2d'), picture = context.createImageData(size, size);
+  for (let j = 0; j < size; j++) {
+    for (let i = 0; i < size; i++) {
+      const d = Math.hypot(i + 0.5 - size / 2, j + 0.5 - size / 2) / (size / 2);
+      const level = d >= 1 ? 0 : (1 - d) ** 2 * 0.8 + (1 - d) ** 6 * 0.4;
+      picture.data.set([255, 255, 255, Math.round(255 * Math.min(1, level))], (j * size + i) * 4);
+    }
+  }
+  context.putImageData(picture, 0, 0);
+  return new THREE.CanvasTexture(canvas);
+})();
+const glowSetup = { map: glowMap, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0, visible: false };
+const nightGlow = {
+  pool: new THREE.MeshBasicMaterial({ ...glowSetup, color: 0xff9c4a, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }),
+  lamp: new THREE.MeshBasicMaterial({ ...glowSetup, color: 0xffc860, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }),
+  halo: new THREE.SpriteMaterial({ ...glowSetup, color: 0xffd070 }),
+};
+// A pool of firelight on the ground in front of a building
+function nightPool(width) {
+  const pool = new THREE.Mesh(glowPlane, nightGlow.pool);
+  pool.rotation.x = -Math.PI / 2;
+  pool.scale.setScalar(width * 2.3);
+  pool.position.set(0, 0.07, width * 0.2);
+  pool.raycast = () => {};
+  pool.userData.noShadow = true;
+  return pool;
+}
+// A few real lights, given to whatever is lit nearest the camera: they light the walls, steps and people round a
+// building, which flat pictures on the ground cannot. They are made once, so no shader is rebuilt when night falls.
+const lampLights = lowGraphics ? [] : Array.from({ length: 4 }, () => {
+  const light = new THREE.PointLight(0xffa85a, 0, 18, 2);
+  light.userData = { source: null, want: 0 };
+  scene.add(light);
+  return light;
+});
+function pickLamps() {
+  const here = cameraFocus, found = [];
+  if (darkness > 0.05) {
+    for (const b of buildings) {
+      if (b.glow?.visible && b.group.visible && b.progress >= 1) found.push({ thing: b, x: b.x, z: b.z + b.half * 0.9, y: heightAt(b.x, b.z) + 1.8, power: 20, reach: 16, colour: 0xffa85a });
+    }
+    for (const u of units) {
+      if (u.type === 'discoverer' && u.group.visible && u.hp > 0) found.push({ thing: u, x: u.group.position.x, z: u.group.position.z, y: u.group.position.y + 2, power: 14, reach: 11, colour: 0xffd070 });
+    }
+  }
+  for (const f of found) f.far = Math.hypot(f.x - here.x, f.z - here.z);
+  const near = found.sort((p, q) => p.far - q.far).slice(0, lampLights.length);
+  const free = [];
+  for (const light of lampLights) {                                 // lights already on something that is still chosen stay with it
+    const keep = near.find(f => f.thing === light.userData.source);
+    if (keep) { Object.assign(light.userData, { want: keep.power, spot: keep }); near.splice(near.indexOf(keep), 1); }
+    else free.push(light);
+  }
+  for (const light of free) {
+    const next = near.shift();
+    Object.assign(light.userData, { source: next?.thing ?? null, want: next?.power ?? 0, spot: next ?? null });
+    if (next) light.color.set(next.colour), light.distance = next.reach;
+  }
+}
+let lampTick = 0;
+const hazeLook = new THREE.Color(), whiteLook = new THREE.Color(1, 1, 1);
+
+function updateDay(step) {
+  if (started !== wasStarted) { wasStarted = started; if (started) dayTime = 0; }
+  if (started && LIGHTS[lightNow].cycle) {
+    dayTime += step;
+    if ((dayTick -= step) <= 0) {
+      dayTick = 0.2;
+      applyLook(dayNow());
+    }
+  }
+  const t = performance.now() / 1000, flicker = 1 + Math.sin(t * 9) * 0.04 + Math.sin(t * 5.3) * 0.03;
+  const lit = darkness > 0.02;
+  nightGlow.pool.visible = lit;
+  nightGlow.pool.opacity = darkness * 0.65 * flicker;
+  nightGlow.lamp.visible = true;
+  nightGlow.lamp.opacity = (0.12 + 0.88 * darkness) * flicker;
+  nightGlow.halo.visible = true;
+  nightGlow.halo.opacity = (0.35 + 0.65 * darkness) * flicker;
+  if ((glowTick -= step) <= 0) {                          // a building only shines once it is built
+    glowTick = 0.5;
+    for (const b of buildings) if (b.glow) b.glow.visible = b.progress >= 1;
+  }
+  if (lit) for (const b of buildings) {                   // each building's firelight breathes a little differently
+    if (b.glow?.visible) b.glow.scale.setScalar(b.half * 2 * 2.3 * (1 + Math.sin(t * 7 + b.id * 1.7) * 0.03 + Math.sin(t * 3.1 + b.id) * 0.03));
+  }
+  if (lampLights.length) {
+    if ((lampTick -= step) <= 0) { lampTick = 0.25; pickLamps(); }
+    for (const light of lampLights) {
+      const { want, spot } = light.userData;
+      const goal = want * darkness * (1 + Math.sin(t * 8 + (spot?.x ?? 0)) * 0.05);
+      light.intensity += (goal - light.intensity) * Math.min(1, step * 5);
+      if (spot) light.position.set(spot.x, spot.y, spot.z);
+    }
+  }
+  fogUniforms.nightAmount.value = darkness * 0.6;          // colours drain as it gets dark
+  // clouds slide along on the wind, and are only seen by daylight; the haze takes its colour from the sky
+  const wind = performance.now() / 1000;
+  fogUniforms.cloudShift.value.set((wind * 0.0108) % 1, (wind * 0.0043) % 1);
+  fogUniforms.cloudAmount.value = lowGraphics ? 0 : cloudBoost * (1 - darkness);
+  const sky = hazeLook.copy(skyLight.color).lerp(whiteLook, 0.45 * (1 - darkness)).lerp(sun.color, 0.18 * (1 - darkness)).multiply(hazeTint);
+  sky.convertLinearToSRGB();
+  const bright = 0.16 + 0.84 * (1 - darkness);
+  fogUniforms.hazeColor.value.set(sky.r * bright, sky.g * bright, sky.b * bright);
+  const reach = camera.position.distanceTo(cameraFocus);
+  fogUniforms.hazeNear.value = reach * 0.95;
+  fogUniforms.hazeFar.value = reach * 2.0;
+  fogUniforms.hazeAmount.value = 0.5 * hazeBoost;
+  const dim = 1 - 0.35 * darkness;                         // and the rings and circles round people are not as loud
+  if (discs) discs.material.color.setScalar(dim);
+  selectionRing.material.color.setHex(0x7CFC00).multiplyScalar(dim);
+}
+
 // Shadows are only drawn round what is being looked at, and new models have to be told to join in
 let lightFrames = 0;
-function updateLight() {
+function updateLight(step = 0) {
+  updateDay(step);
   if (!sun.castShadow) return;
   const reach = Math.max(24, shownDistance * 1.1);
   const lens = sun.shadow.camera;
@@ -135,7 +433,7 @@ groundTexture.magFilter = THREE.NearestFilter;
 groundTexture.anisotropy = 4;
 const ground = new THREE.Mesh(
   new THREE.PlaneGeometry(MAP_SIZE, MAP_SIZE),
-  new THREE.MeshLambertMaterial({ map: groundTexture })
+  new THREE.MeshLambertMaterial({ map: groundTexture, userData: { season: 'ground' } })
 );
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
@@ -272,8 +570,8 @@ function drawRiver(z1, z2, y, color, box = null) {
   // only the part inside a square, when one is given
   const clip = rects => !box ? rects : rects.map(([x1, x2, a, b]) => [Math.max(x1, box.x0), Math.min(x2, box.x1), a, b]).filter(([x1, x2]) => x1 < x2);
   if (!clip(water).length) return;
-  layRects(clip(water), y, new THREE.MeshLambertMaterial({ map: waterTile(color) }));
-  layRects(clip(foam), y + 0.005, new THREE.MeshLambertMaterial({ color: 0xbfe3ee }));
+  layRects(clip(water), y, new THREE.MeshLambertMaterial({ map: waterTile(color), userData: { season: 'water' } }));
+  layRects(clip(foam), y + 0.005, new THREE.MeshLambertMaterial({ color: winter ? 0xdce9f0 : 0xbfe3ee }));
 }
 function clearRiver() {
   for (const mesh of riverMeshes.splice(0)) {
@@ -426,6 +724,7 @@ function buildVoxels(model, voxel, courses = COURSES) {
                 const glows = model.glow.includes(colour);
                 let tone = glows ? 1.15 : (model.shade ?? 0.5) + (1.05 - (model.shade ?? 0.5)) * sky(p, n);
                 if (model.relief && !glows) tone *= relief(p, axis, n);
+                if (axis !== 2 && !glows) tone *= nearGround(p[2] * voxel, GROUND_DARK.house, GROUND_DARK.amount);     // the foot of a wall
                 texels.push([colour, tone]);
               }
             }
@@ -528,7 +827,7 @@ function voxelMaterial(built, team) {
   const emissiveMap = new THREE.CanvasTexture(dark);
   emissiveMap.colorSpace = THREE.SRGBColorSpace;
   emissiveMap.magFilter = THREE.NearestFilter;
-  Object.assign(material, { emissiveMap, emissiveIntensity: LIGHTS[lightNow].windows ?? 0 });
+  Object.assign(material, { emissiveMap, emissiveIntensity: windowGlow });
   material.emissive.set(0xffffff);
   windowMaterials.add(material);
   materials.set(team, material);
@@ -662,6 +961,7 @@ function demolish(building) {
         v.path = [];
       }
     }
+    if (b.lastHit && b.hp <= 0 && b.lastHit.team !== owner.team) b.lastHit.tally.razed += worth(b.type);
     b.hp = 0;
     removeBuilding(b);
     if (b.healthBar) scene.remove(b.healthBar);
@@ -777,6 +1077,7 @@ function updateMine(b, dt) {
   b.ore -= iron; b.goldOre -= gold;
   b.owner.stock.metal += iron;
   b.owner.stock.gold += gold;
+  b.owner.tally.earned += iron + gold;
   b.made = (b.made ?? 0) + iron + gold;
   if (b.owner === me) showStock();
 }

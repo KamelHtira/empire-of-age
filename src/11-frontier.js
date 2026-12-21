@@ -152,7 +152,7 @@ function growLand(i) {
       }
     }
   };
-  if (kind === 'highland' && shore(box.x, box.z) > 16 && roadGap(box.x, box.z) > 14) {
+  if (HILLS_ON && kind === 'highland' && shore(box.x, box.z) > 16 && roadGap(box.x, box.z) > 14) {
     hills.push({ area: i, x: box.x, z: box.z, sx, sz, flat: 4.5, slope: 7, p: roll() * 6, q: roll() * 6 });
   }
   if (kind === 'lake') blob(LAKE, { x: box.x + sx * (roll() * 8 - 4), z: box.z + sz * (roll() * 8 - 4) }, 8);
@@ -233,7 +233,7 @@ function growRegion(i, host) {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.magFilter = THREE.NearestFilter;
   const group = new THREE.Group();
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(CHART, CHART), new THREE.MeshLambertMaterial({ map: texture }));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(CHART, CHART), new THREE.MeshLambertMaterial({ map: texture, userData: { season: 'ground' } }));
   floor.rotation.x = -Math.PI / 2;
   floor.position.set(box.x, 0, box.z);
   group.add(floor);

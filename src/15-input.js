@@ -167,9 +167,12 @@ let fogClock = 0;
 const unitSight = u => SIGHT[u.type] + (u.owner.upgrades?.has('libMaps') ? LIBRARY.sight : 0);
 function sightOf(b) {
   const high = heightAt(b.x, b.z) > 1;
-  if (b.type === 'lighthouse' && b.progress >= 1) return high ? LIGHTHOUSE_WIDE : LIGHTHOUSE_SIGHT;
+  if ((b.type === 'lighthouse' || b.type === 'outpost') && b.progress >= 1) return high ? LOOKOUT_WIDE : LOOKOUT_SIGHT;
   return baseSight(b) + (high ? HIGH_SIGHT : 0);
 }
+// How far a building sees over water, where that is more than on land: a lighthouse, three times the area
+const waterSightOf = b => b.type === 'lighthouse' && b.progress >= 1 ? sightOf(b) * Math.sqrt(WATER_AREA) : 0;
+const isWaterAt = (x, z) => Math.abs(x - riverX(z)) < RIVER_HALF || landAt(x, z) === LAKE || streamWet(x, z);
 function baseSight(b) {
   if (b.progress < 1) return b.half + BUILDING_SIGHT.unfinished;
   if (b.type === 'townCenter') return BUILDING_SIGHT.townCenter;
@@ -180,7 +183,11 @@ function baseSight(b) {
 // Is any unit or building of this team watching the spot? (The host asks before firing.)
 const teamSees = (team, x, z) =>
   units.some(u => u.owner.team === team && Math.hypot(u.group.position.x - x, u.group.position.z - z) <= unitSight(u) + (onHigh(u) ? HIGH_SIGHT : 0)) ||
-  buildings.some(b => b.owner.team === team && Math.hypot(b.x - x, b.z - z) <= sightOf(b));
+  buildings.some(b => {
+    if (b.owner.team !== team) return false;
+    const away = Math.hypot(b.x - x, b.z - z);
+    return away <= sightOf(b) || (away <= waterSightOf(b) && isWaterAt(x, z));
+  });
 
 const fogIndex = (x, z) => {
   const cell = v => THREE.MathUtils.clamp(Math.floor((v + MAP_SIZE / 2) / FOG_CELL), 0, FOG_CELLS - 1);
@@ -196,15 +203,17 @@ function lookAround() {
   for (let i = 0; i < fogPixels.length; i += 4) if (fogPixels[i] === FOG_CLEAR) fogPixels[i] = FOG_DIM;
   const eyes = [
     ...units.filter(u => u.owner.team === me.team).map(u => [u.group.position.x, u.group.position.z, unitSight(u) + (onHigh(u) ? HIGH_SIGHT : 0)]),
-    ...buildings.filter(b => b.owner.team === me.team).map(b => [b.x, b.z, sightOf(b)]),
+    ...buildings.filter(b => b.owner.team === me.team).map(b => [b.x, b.z, sightOf(b), waterSightOf(b)]),
   ];
   const half = MAP_SIZE / 2;
-  for (const [x, z, sight] of eyes) {
-    for (let gz = Math.max(-half, z - sight); gz <= Math.min(half - 0.01, z + sight + FOG_CELL); gz += FOG_CELL) {
-      for (let gx = Math.max(-half, x - sight); gx <= Math.min(half - 0.01, x + sight + FOG_CELL); gx += FOG_CELL) {
+  for (const [x, z, sight, wide = 0] of eyes) {
+    const reach = Math.max(sight, wide);
+    for (let gz = Math.max(-half, z - reach); gz <= Math.min(half - 0.01, z + reach + FOG_CELL); gz += FOG_CELL) {
+      for (let gx = Math.max(-half, x - reach); gx <= Math.min(half - 0.01, x + reach + FOG_CELL); gx += FOG_CELL) {
         const i = fogIndex(gx, gz);
         const col = (i / 4) % FOG_CELLS, row = Math.floor(i / 4 / FOG_CELLS);
-        if (Math.hypot(col * FOG_CELL + 1 - half - x, row * FOG_CELL + 1 - half - z) <= sight) fogPixels[i] = FOG_CLEAR;
+        const cx = col * FOG_CELL + 1 - half, cz = row * FOG_CELL + 1 - half, away = Math.hypot(cx - x, cz - z);
+        if (away <= sight || (away <= wide && isWaterAt(cx, cz))) fogPixels[i] = FOG_CLEAR;
       }
     }
   }
@@ -411,6 +420,7 @@ const COMMANDS = {
     if (!pay(GIANT_COST, player)) return tell(player, `The giant wants ${costText(GIANT_COST)}`);
     site.done = true;
     site.owner = player;
+    siteChanged(site);                                        // he is up: nothing to walk round
     spawn('giant', site.x, site.z, player);
     for (const each of players) tell(each, each === player ? 'The war giant wakes and joins you' : `The war giant has joined ${player.name}`);
     updateStatus();
@@ -885,7 +895,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Digit0') startPlacing('townCenter');
   if (e.code === 'Minus') startPlacing('cottonFarm');
   const extra = { KeyU: 'lumberCamp', KeyI: 'miningCamp', KeyP: 'market', KeyJ: 'bridge', KeyY: 'stable',
-    KeyO: 'workshop', KeyN: 'blacksmith', BracketLeft: 'tower', BracketRight: 'healer', Backslash: 'lighthouse' }[e.code];
+    KeyO: 'workshop', KeyN: 'blacksmith', BracketLeft: 'tower', BracketRight: 'healer', Backslash: 'outpost' }[e.code];
   if (extra) startPlacing(extra);
   if (e.code === 'Semicolon') startPlacing('mine');
   const actions = { KeyZ: ['sellWood', 'toggle', 'makeGate', 'advance'], KeyX: ['sellFood', 'eject'] }[e.code];

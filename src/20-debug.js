@@ -8,10 +8,13 @@ if (new URLSearchParams(location.search).has('debug')) {
     screenPosition, instPool, instUnits, discUnits, sharedShapes, selectBuilding, popUsed, popCap, updateTrainButton, updateStatus,
     // Puts a building's art on the ground in front of the camera, for judging it (nothing else is made)
     showModel(create, x, z) { const { group } = create(x, z, me); group.position.set(x, heightAt(x, z), z); scene.add(group); return group; },
-    createLodge, createLibrary,
+    createLodge, createLibrary, BODY, COMBAT,
     get me() { return me; },
     get discCount() { return discs ? discs.count : -1; },
     setDist: d => { cameraDistance = d; },
+    // Jumps the day to a moment (seconds into it, 0 to DAY_LENGTH) and reports how dark it is
+    setDay(seconds) { dayTime = seconds; if (LIGHTS[lightNow].cycle) applyLook(dayNow()); return { dayTime, darkness, windowGlow }; },
+    get day() { return { dayTime, darkness, windowGlow, DAY_LENGTH }; },
     // The draw calls of one picture of the scene (the meter on screen adds the shadow and outline passes)
     async drawCalls() {
       const draw = renderer.render.bind(renderer);

@@ -485,7 +485,7 @@ function makeQuarter() {
   // the normal map is crowded, so its hills are smaller and may sit closer to things
   const tooClose = big ? keep : (u, v) => u < 14 || Math.hypot(u - startU, v - startV) < 14 || Math.abs(v - roadV(u)) < 2.5 ||
     spots.some(([su, sv]) => Math.hypot(u - su, v - sv) < 4);
-  for (let made = 0, tries = 0; made < (big ? 8 : 1) && tries < 2000; tries++) {
+  for (let made = 0, tries = 0; HILLS_ON && made < (big ? 8 : 1) && tries < 2000; tries++) {
     const flat = big ? 5 + Math.random() * 1.5 : 3.5, slope = big ? 7 : 5;
     const radius = flat + slope;
     const u = 14 + radius + Math.random() * (n * BLOCK - 18 - radius * 2);
@@ -551,7 +551,7 @@ function shapeLand(wanted) {
   landGrid = new Uint8Array(LAND_CELLS * LAND_CELLS);
   if (wanted?.squares) {
     for (let i = 0; i < wanted.squares.length; i += 2) landGrid[wanted.squares[i]] = wanted.squares[i + 1];
-    hills = wanted.hills;
+    hills = HILLS_ON ? wanted.hills : [];
   } else if (wanted && ENGINE.on) {
     generateLand();
   } else if (wanted) {
@@ -808,13 +808,15 @@ const rockTop = (x, z) => rockTops.get(`${Math.floor((x + MAP_SIZE / 2) / BLOCK)
   `${Math.floor((z + MAP_SIZE / 2) / BLOCK) * BLOCK - MAP_SIZE / 2}`) ?? 0;
 
 // Layers of stone up the sides, and snow on the highest
+const snowLine = { value: 22 };               // how high the snow starts on a mountain (lower in winter)
 rockMaterial.onBeforeCompile = shader => {
   THREE.Material.prototype.onBeforeCompile.call(rockMaterial, shader);        // the fog of war too
   shader.uniforms.cubes = rockCubes;
+  shader.uniforms.snowLine = snowLine;
   shader.vertexShader = 'varying vec3 vSpot;\n' + shader.vertexShader.replace('#include <project_vertex>',
     `#include <project_vertex>
   vSpot = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz - objectNormal * 0.02;`);
-  shader.fragmentShader = 'uniform float cubes;\nvarying vec3 vSpot;\n' + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+  shader.fragmentShader = 'uniform float cubes;\nuniform float snowLine;\nvarying vec3 vSpot;\n' + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
   vec3 cube = floor(vSpot / 0.5);
   vec3 mix3 = fract(cube * 0.1031);
   mix3 += dot(mix3, mix3.zyx + 31.32);
@@ -822,7 +824,7 @@ rockMaterial.onBeforeCompile = shader => {
   float rise = mix(vSpot.y, (cube.y + grain * 3.0) * 0.5, cubes);
   diffuseColor.rgb *= mix(1.0, 0.7 + 0.6 * grain, cubes);
   diffuseColor.rgb *= 0.78 + 0.34 * fract(vSpot.y / 4.5);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 0.92), smoothstep(17.0, 22.0, rise));`);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 0.92), smoothstep(snowLine - 5.0, snowLine, rise));`);
 };
 rockMaterial.customProgramCacheKey = () => 'rock';
 // Rocks, lakes and hills inside one box of the world, put into `into`
@@ -979,7 +981,7 @@ function drawLand(box, into, area = null) {
   }
   if (water.length) {
     const before = riverMeshes.length;
-    layRects(water, 0.04, new THREE.MeshLambertMaterial({ map: waterTile(0x2f7fc1) }));     // over the river's foam, so no line shows where they join
+    layRects(water, 0.04, new THREE.MeshLambertMaterial({ map: waterTile(0x2f7fc1), userData: { season: 'water' } }));     // over the river's foam, so no line shows where they join
     layRects(foam, 0.045, new THREE.MeshLambertMaterial({ color: 0xbfe3ee }));
     for (const mesh of riverMeshes.splice(before)) into.add(mesh);
   }

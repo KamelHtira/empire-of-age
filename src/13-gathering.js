@@ -146,7 +146,9 @@ function updateGathering(dt) {
       if (drop.distance < (v.water ? 2 : 0.6)) {
         // Meat brought to a hunting lodge is worth a quarter more, and hunting lore adds another quarter
         const bonus = v.cargo.meat ? (drop.building.type === 'huntingLodge' ? LODGE_MEAT : 0) + (v.owner.upgrades.has('libHunting') ? LIBRARY.meat : 0) : 0;
-        v.owner.stock[v.cargo.kind] += Math.round(v.cargo.amount * (1 + bonus));
+        const brought = Math.round(v.cargo.amount * (1 + bonus));
+        v.owner.stock[v.cargo.kind] += brought;
+        v.owner.tally.earned += brought;
         v.cargo.amount = 0;
         v.cargo.meat = false;
         v.path = [];
@@ -190,7 +192,8 @@ function updateGathering(dt) {
       if (node.left <= 0) {
         scene.remove(node.group);
         nodes.splice(nodes.indexOf(node), 1);
-        if (node.kind === 'wood') treeFelled(node);                     // a gap in the forest; other piles block nothing
+        if (node.kind === 'wood') treeFelled(node);                     // a gap in the forest
+        else if (solidOf(node) > 0) solidGone(node);                   // a mine or a bush that is used up
       }
     } else if (!v.path.length && performance.now() < (v.retryAt ?? 0)) {
       continue;
@@ -533,7 +536,7 @@ function updateAnimations(dt) {
     else if (v.giant) poseGiant(v, dt);
     else if (v.deer) poseDeer(v, dt, moved < 2 ? moved / dt : 0);
     else if (v.guard) poseGuard(v, swing);
-    else if (v.paws) v.paws.forEach((leg, i) => { leg.rotation.x = swing * (i % 3 === 0 ? 0.5 : -0.5); });
+    else if (v.paws) poseBear(v, dt, moved);
     if (v.wheels && walking) for (const wheel of v.wheels) wheel.rotation.x += moved / wheel.radius * (v.hitched ? -1 : 1);
     poseStrike(v, v.act == null ? null : v.act / SWING_TIME);
     if (v.lodOn) {                                    // the frozen mesh still bobs when walking and lunges when it strikes

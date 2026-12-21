@@ -28,7 +28,8 @@ for (const key in UPGRADES) COSTS[key] = UPGRADES[key].cost;
 const BLUE = 0x2a6bd4;
 const UNIFORMS = [BLUE, 0xb03030, 0x2e7d46];     // recoloured to the owner's colour on units
 const makePlayer = (name, color, team) => ({ name, color, team, stock: { ...START_STOCK }, upgrades: new Set(),
-  age: 1, advancing: null, ringing: false, out: false });
+  age: 1, advancing: null, ringing: false, out: false,
+  tally: { earned: 0, slain: 0, razed: 0 } });      // for the score: what was gathered, killed and knocked down (worth in resources)
 const players = [];             // filled in when the game starts
 let me = makePlayer('Blue', BLUE, 1);   // the player at this screen
 // Where the time goes: lap('name') adds the time since the last lap to that name (the meter shows milliseconds per frame)
@@ -89,6 +90,13 @@ function freeShape(geometry) {
 function hiddenMatrix(force) { if (this.visible) THREE.Object3D.prototype.updateMatrixWorld.call(this, force); }
 function hiddenRaycast(raycaster, hits) { if (this.visible) THREE.Mesh.prototype.raycast.call(this, raycaster, hits); }
 
+// Where a thing meets the ground it is darker, as if the earth took some of the light: 1 well above the
+// ground, `1 - amount` right at it. A cheap stand-in for ambient occlusion that costs nothing while playing.
+const GROUND_DARK = { amount: 0.24, unit: 0.38, tree: 0.5, house: 0.45 };
+function nearGround(height, reach, amount = GROUND_DARK.amount) {
+  return 1 - amount * (1 - Math.min(1, Math.max(0, height) / reach)) ** 1.5;
+}
+
 function bakeOne(parent, loose, single = false) {
   const old = parent.userData.baked;
   if (old) {
@@ -102,13 +110,17 @@ function bakeOne(parent, loose, single = false) {
   const position = [], normal = [], color = [];
   for (const piece of pieces) {
     piece.updateMatrix();
-    if (parent.userData.unit?.voxel) cubed(piece, position, normal, color);
+    const grounded = Boolean(parent.userData.unit);                // people and animals stand on the ground
+    if (parent.userData.unit?.voxel) cubed(piece, position, normal, color, grounded);
     else {
       const shape = piece.geometry.toNonIndexed().applyMatrix4(piece.matrix);
       position.push(...shape.attributes.position.array);
       normal.push(...shape.attributes.normal.array);
       const { r, g, b } = piece.material.color;
-      for (let i = 0; i < shape.attributes.position.count; i++) color.push(r, g, b);
+      for (let i = 0; i < shape.attributes.position.count; i++) {
+        const dark = grounded ? nearGround(shape.attributes.position.getY(i), GROUND_DARK.unit) : 1;
+        color.push(r * dark, g * dark, b * dark);
+      }
       shape.dispose();
     }
     piece.visible = false;
@@ -129,7 +141,7 @@ function bakeOne(parent, loose, single = false) {
 
 // A box as a skin of little cubes
 const PIP = 0.09;
-function cubed(piece, position, normal, color) {
+function cubed(piece, position, normal, color, grounded = false) {
   const { width, height, depth } = piece.geometry.parameters, size = [width, height, depth];
   const base = piece.material.color, seed = Math.round(piece.position.x * 97 + piece.position.y * 53 + piece.position.z * 31);
   const point = new THREE.Vector3(), facing = new THREE.Vector3();
@@ -150,7 +162,8 @@ function cubed(piece, position, normal, color) {
           for (const k of side > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) {
             position.push(...corners[k]);
             normal.push(facing.x, facing.y, facing.z);
-            color.push(base.r * shade, base.g * shade, base.b * shade);
+            const dark = grounded ? nearGround(corners[k][1], GROUND_DARK.unit) : 1;
+            color.push(base.r * shade * dark, base.g * shade * dark, base.b * shade * dark);
           }
         }
       }

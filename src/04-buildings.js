@@ -318,7 +318,8 @@ function clearSite(b) {
 // Pieces drop into place from the bottom up as the work goes on
 function animateConstruction(b, dt) {
   const { stage } = b;
-  const pieces = b.group.children.filter(piece => !b.heads?.includes(piece));
+  // lamps, torches and glow pictures hang on the building but switch themselves on and off: they are not building work
+  const pieces = b.group.children.filter(piece => !b.heads?.includes(piece) && !piece.userData.noShadow && !piece.isSprite && !piece.isPoints && !piece.isLight);
   // Walls are rebuilt when a neighbour appears, so look again if the pieces changed
   if (stage.count !== pieces.length || !pieces.includes(stage.order[0])) {
     for (const piece of pieces) piece.userData.homeY ??= piece.position.y;
@@ -575,6 +576,50 @@ function watchtowerExtras(group) {
     return head;
   });
   return { heads };
+}
+
+// The outpost, after the one in Age of Empires II: nothing but an open frame of four tall weathered legs,
+// tied together with crossed braces, a rope ladder up the front, and a small canvas cabin on top
+// (cloth walls with a band in the owner's colour, and a canvas roof edged in it). 4 is the owner's colour.
+function outpostModel() {
+  const U = 14;                                                               // how much taller the legs are than the first draft
+  const k = voxelKit(16, 16, 40 + U), LEG = [3, 12], CLOTH = 28, PATCH = 11, ROPE = 20, F = 22 + U;      // F: the cabin floor
+  const leg = (x, y, z) => k.luck(x, y, z) < 25 ? 27 : 22;
+  for (const x of LEG) for (const y of LEG) k.fill(x, x, y, y, 0, F + 1, leg);              // four bare, slim legs
+  const levels = [4, 15 + U / 2 | 0, F - 6];                                  // a beam round each level, lashed at the corners
+  for (const z of levels) {
+    k.fill(3, 12, 3, 3, z, z, 7); k.fill(3, 12, 12, 12, z, z, 7);
+    k.fill(3, 3, 3, 12, z, z, 7); k.fill(12, 12, 3, 12, z, z, 7);
+    for (const x of LEG) for (const y of LEG) k.put(x, y, z + 1, ROPE);
+  }
+  for (let n = 0; n + 1 < levels.length; n++) {                               // crossed braces on every face, between the beams
+    const lo = levels[n] + 2, hi = levels[n + 1] - 1;
+    for (let z = lo; z <= hi; z++) {
+      const t = Math.round((z - lo) / (hi - lo) * 7);
+      for (const a of [4 + t, 11 - t]) {
+        k.put(a, 3, z, 7); k.put(a, 12, z, 7);                                // front, back
+        k.put(3, a, z, 7); k.put(12, a, z, 7);                                // both sides
+      }
+    }
+    const mid = (lo + hi) >> 1;
+    for (const [x, y] of [[7, 3], [8, 3], [7, 12], [8, 12], [3, 7], [3, 8], [12, 7], [12, 8]]) k.put(x, y, mid, ROPE);   // lashed where they cross
+  }
+  k.fill(2, 13, 2, 13, F, F + 1, (x, y, z) => z === F + 1 ? 28 : 22);         // the floor of the cabin: boards over joists
+  for (const x of [8, 10]) k.fill(x, x, 2, 2, 0, F, ROPE);                    // the rope ladder, hanging down the front: two ropes
+  for (let z = 2; z <= F; z += 2) k.fill(8, 10, 2, 2, z, z, 7);               // with a rung every other step
+  for (const x of [2, 13]) for (const y of [2, 13]) k.fill(x, x, y, y, F + 2, F + 11, 7);       // cabin corner posts
+  for (const [x0, x1, y0, y1] of [[2, 13, 13, 13], [2, 2, 2, 13], [2, 5, 2, 2], [10, 13, 2, 2], [13, 13, 2, 5], [13, 13, 10, 13]]) {   // cloth walls: all round the back and left, corners only in front
+    k.fill(x0, x1, y0, y1, F + 2, F + 9, (x, y, z) => z <= F + 3 ? 4 : k.luck(x, y, z) < 12 ? PATCH : CLOTH);
+  }
+  k.fill(2, 13, 2, 13, F + 10, F + 11, 7);                                    // the beams the roof rests on
+  const base = F + 12, rise = y => Math.min(y - 1, 14 - y) >> 1;              // a low canvas roof, ridge along x
+  for (let y = 1; y <= 14; y++) {
+    for (let x = 1; x <= 14; x++) {
+      const top = base + Math.min(rise(y), 3), edge = x === 1 || x === 14 || y === 1 || y === 14;
+      k.fill(x, x, y, y, base, top, (i, j, z) => z < top ? CLOTH : edge ? 4 : k.luck(x, y, 3) < 14 ? PATCH : CLOTH);
+    }
+  }
+  return k.done();
 }
 
 function smithyModel() {
@@ -1243,10 +1288,13 @@ function workshopModel() {
   return k.done();
 }
 
-// The fortress keeps to the old outline, so that its great keep and gun turrets still sit on it
+// The fortress, after the keeps of Age of Empires IV: a wide square of thick curtain walls with a tall square
+// tower at each corner, a gatehouse with two turrets in front, and a great keep in the yard with a tall
+// tower of its own. Its upgrades change how it fights, not how it looks. x across, y front to back, z up.
 function fortressModel() {
-  const k = voxelKit(84, 84, 58);
-  const battlements = (x0, x1, y0, y1, z) => {
+  const N = 120, k = voxelKit(N, N, 106);
+  const cobble = (x, y, z) => 23 + (k.luck(x, y, 7) < 40 ? 1 : 0);
+  const battlements = (x0, x1, y0, y1, z) => {                                    // boards inside, a notched rim round the edge
     k.fill(x0, x1, y0, y1, z, z, 22);
     for (let x = x0; x <= x1; x++) {
       for (let y = y0; y <= y1; y++) {
@@ -1255,45 +1303,85 @@ function fortressModel() {
       }
     }
   };
-  for (const [x0, x1, y0, y1] of [[14, 69, 5, 11], [14, 69, 72, 78], [5, 11, 14, 69], [72, 78, 14, 69]]) {
-    k.fill(x0, x1, y0, y1, 0, 17, k.stone);                                      // curtain walls
-    battlements(x0, x1, y0, y1, 18);
-  }
-  for (const cx of [9, 74]) {
-    for (const cy of [9, 74]) {
-      const x0 = cx - 8, x1 = cx + 8, y0 = cy - 8, y1 = cy + 8;
-      k.fill(x0, x1, y0, y1, 0, 31, k.stone);
-      k.fill(x0 - 1, x1 + 1, y0 - 1, y1 + 1, 0, 3, k.stone);
-      k.fill(x0 - 1, x1 + 1, y0 - 1, y1 + 1, 24, 24, 10);
-      battlements(x0, x1, y0, y1, 32);
-      for (const z of [10, 26]) k.fill(cx - 1, cx, y0, y0, z, z + 4, 14);
+  const banner = (x, y, z0, z1) => k.fill(x, x + 4, y, y, z0, z1, (i, j, z) =>      // hangs in the owner's colour, with a pale stripe
+    z === z0 && (i - x) % 2 ? 0 : z === z1 ? 17 : i === x + 2 && z < z1 - 3 ? 20 : 4);
+  const slits = (x0, x1, y0, y1, z, along) => {                                  // arrow slits in all four faces of a block
+    for (const t of along) {
+      k.fill(x0 + t, x0 + t, y0, y0, z, z + 4, 31); k.fill(x0 + t, x0 + t, y1, y1, z, z + 4, 31);
+      k.fill(x0, x0, y0 + t, y0 + t, z, z + 4, 31); k.fill(x1, x1, y0 + t, y0 + t, z, z + 4, 31);
     }
+  };
+
+  k.fill(8, 111, 8, 111, 0, 0, cobble);                                           // the cobbled yard
+  // curtain walls, 10 thick and 25 high, with a walkway and merlons
+  for (const [x0, x1, y0, y1] of [[28, 91, 3, 12], [28, 91, 107, 116], [3, 12, 28, 91], [107, 116, 28, 91]]) {
+    k.fill(x0, x1, y0, y1, 0, 24, k.stone);
+    battlements(x0, x1, y0, y1, 25);
   }
-  k.fill(33, 50, 3, 11, 0, 25, k.stone);                                          // gatehouse
-  battlements(33, 50, 3, 11, 26);
-  k.door(37, 46, 3, 14);
-  k.fill(37, 46, 4, 4, 0, 13, (x, y, z) => x % 3 === 0 || z % 4 === 3 ? 18 : 22);  // portcullis
-  k.walls(24, 59, 30, 61, 31, 36);                                                 // the keep
-  battlements(23, 60, 29, 62, 37);
-  k.fill(26, 57, 32, 59, 38, 38, 23);
-  k.roof('x', 31, 52, 36, 56, 39, 0.75, [32, 51, 39, 53]);                       // hidden inside the great keep later
-  for (let x = 31; x <= 52; x++) for (let y = 36; y <= 56; y++) for (let z = 39; z <= 60; z++) {   // no blue here: only the flag is
-    const i = x + 84 * (y + 84 * z);
-    if (k.grid[i] === 4) k.grid[i] = 2;
+  for (let x = 32; x <= 88; x += 14) if (x < 36 || x > 76) k.fill(x, x, 3, 3, 12, 16, 31);       // slits in the front wall (the gatehouse has its own)
+  for (let t = 32; t <= 88; t += 14) {
+    k.fill(t, t, 116, 116, 12, 16, 31); k.fill(3, 3, t, t, 12, 16, 31); k.fill(116, 116, t, t, 12, 16, 31);
   }
-  k.door(38, 45, 30, 13);
-  for (const x of [28, 52]) {
-    k.pane(x, x + 3, 30, 8, 14, false);
-    k.pane(x, x + 3, 30, 23, 29, false);
+
+  // four corner towers, a little proud of the walls, with a corbelled top and a pointed cap
+  for (const [x0, y0] of [[0, 0], [92, 0], [0, 92], [92, 92]]) {
+    const x1 = x0 + 27, y1 = y0 + 27, cx = x0 + 13.5, cy = y0 + 13.5;
+    k.fill(x0, x1, y0, y1, 0, 4, k.stone);                                        // a broad foot
+    k.fill(x0 + 1, x1 - 1, y0 + 1, y1 - 1, 0, 41, k.stone);
+    k.fill(x0, x1, y0, y1, 42, 43, (x, y, z) => z === 42 ? 9 : 10);               // the overhanging top course
+    battlements(x0, x1, y0, y1, 44);
+    for (const z of [16, 32]) slits(x0 + 1, x1 - 1, y0 + 1, y1 - 1, z, [8, 17]);
+    k.spire(cx, cy, 8, 45, 15);
+    k.fill(Math.floor(cx), Math.ceil(cx), Math.floor(cy), Math.ceil(cy), 61, 66, 7);        // a little pole on each
   }
-  k.pane(40, 43, 30, 23, 30, false);
-  for (const [x, out] of [[24, -1], [59, 1]]) k.sidePane(x, out, 44, 48, 23, 29);
-  const banner = (x, y, z0, z1) => k.fill(x, x + 4, y, y, z0, z1, (i, j, z) =>
-    z === z0 && (i - x) % 2 ? 0 : z === z1 || (i === x + 2 && z === z1 - 4) ? 17 : 20);
-  for (const x of [20, 59]) banner(x, 4, 5, 16);
-  for (const x of [34, 45]) banner(x, 29, 17, 29);
-  k.fill(41, 42, 48, 49, 39, 57, 7);                                                // flag
-  k.fill(43, 52, 48, 48, 50, 56, (x, y, z) => z === 53 ? 17 : 4);
+  banner(11, 0, 24, 38); banner(104, 0, 24, 38);
+
+  // the gatehouse, with a turret at each end
+  k.fill(40, 79, 3, 22, 0, 38, k.stone);
+  k.fill(39, 80, 2, 23, 39, 40, (x, y, z) => z === 39 ? 9 : 10);
+  battlements(39, 80, 2, 23, 41);
+  k.door(54, 65, 3, 22);
+  for (const x of [50, 69]) {                                                    // a brazier on each side of the gate
+    k.fill(x, x, 2, 2, 14, 19, 18);
+    k.fill(x - 1, x + 1, 1, 3, 20, 20, 18);
+    k.fill(x, x, 2, 2, 21, 23, 21);
+  }
+  k.fill(55, 64, 4, 4, 0, 21, (x, y, z) => x % 3 === 0 || z % 4 === 3 ? 18 : 22);   // portcullis
+  for (const x of [46, 70]) k.fill(x, x, 3, 3, 26, 30, 31);
+  banner(57, 2, 28, 37);
+  for (const [x0, x1] of [[37, 46], [73, 82]]) {
+    k.fill(x0, x1, 2, 11, 0, 56, k.stone);
+    k.fill(x0 - 1, x1 + 1, 1, 12, 57, 58, (x, y, z) => z === 57 ? 9 : 10);
+    battlements(x0 - 1, x1 + 1, 1, 12, 59);
+    k.spire((x0 + x1) / 2, 6.5, 5, 60, 12);
+    for (const z of [20, 38]) k.fill((x0 + x1) >> 1, (x0 + x1) >> 1, 2, 2, z, z + 4, 31);
+  }
+
+  // the great keep in the yard
+  k.fill(33, 86, 41, 94, 0, 3, k.stone);
+  k.fill(34, 85, 42, 93, 0, 56, k.stone);
+  k.fill(33, 86, 41, 94, 57, 58, (x, y, z) => z === 57 ? 9 : 10);
+  battlements(33, 86, 41, 94, 59);
+  for (const [x0, y0] of [[32, 40], [76, 40], [32, 84], [76, 84]]) {              // turrets on its corners
+    k.fill(x0, x0 + 11, y0, y0 + 11, 0, 68, k.stone);
+    k.fill(x0 - 1, x0 + 12, y0 - 1, y0 + 12, 69, 70, (x, y, z) => z === 69 ? 9 : 10);
+    battlements(x0 - 1, x0 + 12, y0 - 1, y0 + 12, 71);
+    k.spire(x0 + 5.5, y0 + 5.5, 6.5, 72, 12);
+  }
+  k.door(52, 67, 42, 18);
+  for (const x of [38, 76]) { k.pane(x, x + 3, 42, 22, 32, true); k.pane(x, x + 3, 42, 40, 48, true); }
+  for (const x of [50, 68]) k.pane(x, x + 1, 42, 38, 46, false);
+  for (const [x, out] of [[34, -1], [85, 1]]) for (const y of [52, 66, 80]) { k.sidePane(x, out, y, y + 4, 22, 32); k.sidePane(x, out, y, y + 4, 40, 48); }
+  banner(44, 41, 8, 30); banner(71, 41, 8, 30);
+  k.fill(52, 67, 64, 79, 59, 76, k.stone);                                       // the tower of the keep
+  k.fill(51, 68, 63, 80, 77, 78, (x, y, z) => z === 77 ? 9 : 10);
+  battlements(51, 68, 63, 80, 79);
+  for (const z of [64, 70]) slits(52, 67, 64, 79, z, [5, 10]);
+  k.spire(59.5, 71.5, 10, 80, 16);
+  k.fill(59, 60, 71, 72, 96, 106, 7);                                            // flagpole
+  k.fill(61, 72, 71, 71, 100, 105, (x, y, z) => z === 102 ? 17 : 4);
+  k.fill(55, 62, 24, 31, 0, 3, k.stone);                                         // a well in the yard
+  k.fill(56, 61, 25, 30, 3, 3, 25);
   return k.done();
 }
 
@@ -1456,6 +1544,7 @@ function cottonFarmModel() {
   return k.done();
 }
 
+const createOutpost = voxelBuilding(outpostModel);
 const createVoxelMine = voxelBuilding(mineModel, mineExtras);
 const createVoxelCottonFarm = voxelBuilding(cottonFarmModel);
 
@@ -1470,6 +1559,7 @@ const DESIGNS = {
   mill: [{ key: 'voxel', name: 'Voxel windmill', create: createWindmill, voxel: true }],
   tower: [{ key: 'voxel', name: 'Voxel watchtower', create: createWatchtower, voxel: true }],
   lighthouse: [{ key: 'voxel', name: 'Voxel lighthouse', create: createLighthouse, voxel: true }],
+  outpost: [{ key: 'voxel', name: 'Timber outpost', create: createOutpost, voxel: true }],
   blacksmith: [{ key: 'voxel', name: 'Voxel smithy', create: createSmithy, voxel: true }],
   barracks: [{ key: 'voxel', name: 'Voxel barracks', create: createVoxelBarracks, voxel: true }],
   healer: [{ key: 'voxel', name: 'Voxel chapel', create: createChapel, voxel: true }],
@@ -1498,6 +1588,34 @@ function pickDesign(type, key) {
 const designPictures = {};
 let pictureOf = null;       // set up with the menu pictures
 
+// A soft dark skirt on the ground round a building, a little wider than its footprint, so it sits in the
+// ground instead of resting on it. Flat, see-through, never clicked, and hidden along with its building.
+let skirtTexture = null;
+function groundShade(width) {
+  if (!skirtTexture) {
+    const size = 64, canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const context = canvas.getContext('2d'), picture = context.createImageData(size, size);
+    for (let j = 0; j < size; j++) {
+      for (let i = 0; i < size; i++) {
+        const x = Math.abs(i + 0.5 - size / 2) / (size / 2), y = Math.abs(j + 0.5 - size / 2) / (size / 2);
+        const edge = Math.pow(x ** 4 + y ** 4, 0.25), fade = THREE.MathUtils.smoothstep(edge, 0.5, 1);   // a rounded square
+        picture.data.set([0, 0, 0, Math.round(255 * 0.42 * (1 - fade))], (j * size + i) * 4);
+      }
+    }
+    context.putImageData(picture, 0, 0);
+    skirtTexture = new THREE.CanvasTexture(canvas);
+  }
+  const skirt = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: skirtTexture, transparent: true,
+    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  skirt.rotation.x = -Math.PI / 2;
+  skirt.scale.setScalar(width * 1.3);
+  skirt.position.y = 0.05;
+  skirt.raycast = () => {};
+  skirt.userData.noShadow = true;
+  return skirt;
+}
+
 function placeBuilding(type, x, z, gate, owner = me, look) {
   let axis;
   if (type === 'gate') {
@@ -1512,6 +1630,8 @@ function placeBuilding(type, x, z, gate, owner = me, look) {
   if (!design?.voxel) decorate(group, type);
 
   tint(group, owner.color, [BLUE]);
+  const shines = !isBarrier(type) && type !== 'bridge' && !lowGraphics;
+  if (shines) group.add(groundShade(half * 2));
   if (!isBarrier(type) && !['bridge', 'townCenter'].includes(type) && !design?.voxel) {    // a team flag at one corner
     const top = Math.min(new THREE.Box3().setFromObject(group).max.y, 3) + 1;
     const pole = box(0.1, top, 0.1, 0xdddddd), cloth = box(0.7, 0.45, 0.06, owner.color);
@@ -1532,6 +1652,7 @@ function placeBuilding(type, x, z, gate, owner = me, look) {
 
   const building = { type, x, z, half, group, blades, door, heads, leaves, progress: 0, queue: [], trained: 0, passengers: [],
     hp: BUILDING_HP[type], maxHp: BUILDING_HP[type], owner, id: nextId++, look: design?.key ?? '' };
+  if (shines) group.add(building.glow = nightPool(half * 2));
   group.traverse(part => { part.userData.building = building; });
   foundation.userData.building = building;
   building.foundation = foundation;
@@ -1543,7 +1664,7 @@ function placeBuilding(type, x, z, gate, owner = me, look) {
     group.rotation.y = Math.atan2(-building.facing[0], -building.facing[1]);
   }
   if (type === 'tower') Object.assign(building, TOWER, { cooldown: 0, muzzle: 4.2 });
-  if (type === 'fortress') Object.assign(building, FORTRESS, { cooldown: 0, muzzle: 4.6 });
+  if (type === 'fortress') Object.assign(building, FORTRESS, { cooldown: 0, muzzle: 6.5, volley: [] });
   if (type === 'bridge') {
     // Built from either end, since nobody can stand in the middle yet
     const reach = span / 2 + (rope ? 1.8 : 0.7);                 // on the cliff top, beside the first post
@@ -1590,6 +1711,13 @@ function placeTogether(place) {
   afterBuilding();
 }
 
+// Is there river, a stream or a lake within SHORE_REACH squares?
+function nearWater(x, z) {
+  if (isWaterAt(x, z) || Math.abs(x - riverX(z)) < RIVER_HALF + SHORE_REACH) return true;
+  for (let r = 2; r <= SHORE_REACH; r += 2) for (let a = 0; a < 12; a++) if (isWaterAt(x + Math.cos(a * Math.PI / 6) * r, z + Math.sin(a * Math.PI / 6) * r)) return true;
+  return false;
+}
+
 function canPlace(type, x, z, owner = me) {
   const half = BUILDINGS[type].size / 2;
   const edge = MAP_SIZE / 2 - half - 1;
@@ -1616,6 +1744,7 @@ function canPlace(type, x, z, owner = me) {
       ? b.vertical || Math.abs(z - b.z) >= BRIDGE_WIDTH + 2
       : Math.abs(z - b.z) >= half + b.half || Math.abs(x - b.x) >= span.length / 2 + b.half);
   }
+  if (type === 'lighthouse' && !nearWater(x, z)) return false;                 // a lighthouse only stands by the water
   if (type === 'mine' && !mineFacing(x, z)) return false;
   if (type === 'mine' && buildings.some(b => b.type === 'mine' && Math.hypot(b.x - x, b.z - z) < MINE_SPACING)) return false;     // mines keep their distance
   if (isBarrier(type)) {

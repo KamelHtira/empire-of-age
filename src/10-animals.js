@@ -58,10 +58,10 @@ function createBear(x, z) {
   if (heightAt(x, z) > 0.3) return;
   const group = new THREE.Group();
   const fur = new THREE.MeshLambertMaterial({ vertexColors: true });     // one each, so that a dead one can fade
-  const piece = (name, px, py, pz) => {
+  const piece = (name, px, py, pz, parent = group) => {
     const mesh = new THREE.Mesh(bearShape(name), fur);
     mesh.position.set(px, py, pz);
-    group.add(mesh);
+    parent.add(mesh);
     return mesh;
   };
   // Shapes are built from the ground up, so each is lowered to sit round its own middle
@@ -70,19 +70,28 @@ function createBear(x, z) {
     if (!bearShapes.has(key)) bearShapes.set(key, bearShape(name).clone().translate(0, -by, 0));
     return key;
   };
-  piece(lowered('body', 0.4), 0, 0.75, 0);
-  piece(lowered('head', 0.35), 0, 1.1, 0.95);
-  piece(lowered('snout', 0.15), 0, 1, 1.25);
+  // The body, head and ears move as one (the torso, which rolls and bobs as the bear walks); the head
+  // hangs from a neck of its own, so that it can swing against the shoulders. The legs are on the ground.
+  const torso = new THREE.Group(), neck = new THREE.Group();
+  torso.position.set(0, 0.75, 0);
+  neck.position.set(0, 0.35, 0.75);
+  group.add(torso);
+  torso.add(neck);
+  piece(lowered('body', 0.4), 0, 0, 0, torso);
+  piece(lowered('head', 0.35), 0, 0, 0.2, neck);
+  piece(lowered('snout', 0.15), 0, -0.1, 0.5, neck);
   for (const side of [-1, 1]) {
-    piece(lowered('ear', 0.1), side * 0.24, 1.52, 0.9);
+    piece(lowered('ear', 0.1), side * 0.24, 0.42, 0.15, neck);
     for (const end of [-1, 1]) piece(lowered('leg', 0.4), side * 0.33, 0.4, end * 0.5);      // swung from the top
   }
 
   const bear = { type: 'bear', ...STATS.bear, maxHp: STATS.bear.hp, group, path: [], best: Infinity,
     stuck: 0, cooldown: 0, target: null, repath: 0, home: new THREE.Vector2(x, z), idle: Math.random() * 3 };
   group.traverse(part => { part.userData.bear = bear; });
-  bear.paws = group.children.filter(piece => piece.position.y === 0.4);
-  bear.muzzleParts = group.children.filter(piece => piece.position.y > 0.9);     // head, snout and ears
+  bear.paws = group.children.filter(piece => piece.position.y === 0.4);       // rear and front on one side, then the other
+  bear.torso = torso;
+  bear.neck = neck;
+  bear.muzzleParts = [neck];                                                   // lunges with the head
   group.rotation.order = 'YXZ';
   bear.healthBar = createHealthBar(2.1);
   group.add(bear.healthBar);
@@ -91,6 +100,30 @@ function createBear(x, z) {
   makeLod(bear, true);
   bear.id = nextId++;
   bears.push(bear);
+}
+
+// A bear's walk: four beats (hind foot, the fore foot on its side, then the other side), a heavy roll from
+// shoulder to shoulder and a head that swings against it. Running, the pairs bound together and it humps.
+const BEAR_STEP = 1.0, BEAR_BOUND = 2.0;                // ground covered by one whole step cycle, walking and running
+const WALK_BEATS = [0, 0.25, 0.5, 0.75], BOUND_BEATS = [0, 0.2, 0, 0.2];
+function poseBear(v, dt, moved) {
+  const speed = v.bearSpeed = (v.bearSpeed ?? 0) + ((moved < 2 ? moved / dt : 0) - (v.bearSpeed ?? 0)) * Math.min(1, dt * 6);
+  const run = THREE.MathUtils.smoothstep(speed, 1.9, 2.7), pace = v.pace ?? 0;
+  if (moved > 0.4 * dt && moved < 2) v.bearPhase = ((v.bearPhase ?? 0) + moved / (BEAR_STEP + (BEAR_BOUND - BEAR_STEP) * run)) % 1;
+  const phase = v.bearPhase ?? 0, tau = Math.PI * 2, mix = (a, b) => a + (b - a) * run;
+  const amplitude = mix(0.62, 0.95) * pace;
+  v.paws.forEach((leg, i) => {
+    const turn = tau * (phase + mix(WALK_BEATS[i], BOUND_BEATS[i]));
+    leg.rotation.x = Math.sin(turn) * amplitude;                         // a foot goes back while it is down
+    leg.position.y = 0.4 + Math.max(0, -Math.cos(turn)) * 0.07 * pace;   // and up while it comes forward
+  });
+  const bob = mix(Math.cos(phase * tau * 2) * 0.02, Math.sin(phase * tau + 0.6) * 0.07) * pace;
+  const roll = mix(Math.sin(phase * tau + 0.3) * 0.06, 0.01) * pace;
+  const pitch = mix(Math.sin(phase * tau * 2 + 1) * 0.025, Math.sin(phase * tau + 0.3) * 0.13) * pace;
+  const yaw = mix(Math.sin(phase * tau) * 0.05, 0) * pace;
+  v.torso.position.y = 0.75 + bob;
+  v.torso.rotation.set(pitch, yaw, roll);
+  v.neck.rotation.set(-pitch * 1.6 + Math.sin(phase * tau * 2 + 2) * 0.03 * pace, -yaw * 1.5, -roll * 1.3);   // the head stays level
 }
 
 // ---------- Deer ----------
