@@ -262,7 +262,7 @@
   }
 
   // ---------- Hooking on ----------
-  const gameOwn = own, gameBake = bake, gameStrike = poseStrike, gameFall = fall;
+  const gameOwn = own, gameBake = bake, gameStrike = poseStrike;
   own = (unit, player) => {
     const done = gameOwn(unit, player);
     dress(unit);
@@ -278,20 +278,6 @@
     gameStrike(v, p);
     if (!v.tryout) return;
     if (!lowGraphics || onScreen(v.group.position)) animate(v);
-  };
-  // A body fades as it sinks, and the game fades whatever it is made of, seen or not. The pieces not
-  // showing share their colouring with everyone alive, so they are taken off first.
-  fall = v => {
-    if (v.tryout) {
-      plainUnit(v);
-      const unseen = [];
-      v.group.traverse(o => {
-        if (!o.isMesh) return;
-        for (let p = o; p && p !== v.group; p = p.parent) if (!p.visible) return unseen.push(o);
-      });
-      for (const o of unseen) if (o !== v.healthBar) o.removeFromParent();
-    }
-    gameFall(v);
   };
   // the game's drawing of many at once, made to take each piece where it is rather than where its joint is
   updateInstances = () => {

@@ -147,7 +147,7 @@ function own(unit, player) {
   unit.id = nextId++;
   voxelUnit(unit);
   tint(unit.group, player.color, UNIFORMS);
-  // The disc is drawn with all the others in one call (see updateDiscs). The hidden one stays
+  // The ring is drawn with all the others in one call (see updateDiscs). The hidden one stays
   // on the unit only so a click near its feet still picks it.
   const radius = Math.max(unit.radius, 0.45) + 0.12, y = unit.water ? 0.06 : 0.02;
   if (!discShapes.has(radius)) discShapes.set(radius, new THREE.CircleGeometry(radius, 20));
@@ -170,7 +170,7 @@ function updateDiscs() {
   if (!discUnits.size) return;
   if (!discs || discUnits.size > discs.instanceMatrix.count) {
     if (discs) { scene.remove(discs); discs.dispose(); }
-    discs = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 20), new THREE.MeshBasicMaterial(), Math.max(1024, discUnits.size * 2));
+    discs = new THREE.InstancedMesh(new THREE.RingGeometry(0.76, 1, 24), new THREE.MeshBasicMaterial(), Math.max(1024, discUnits.size * 2));   // an outline in the owner's colour, not a filled disc
     discs.frustumCulled = false;
     discs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(discs);

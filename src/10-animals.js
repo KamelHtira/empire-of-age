@@ -327,8 +327,6 @@ function createCarcass(x, z) {
   group.rotation.y = hash(Math.round(x * 3), Math.round(z * 3), 79) * Math.PI * 2;
   group.position.set(x, heightAt(x, z), z);
   scene.add(group);
-  treeGrid = null;
-  navGrids = {};
   const node = { kind: 'food', meat: true, group, x, z, radius: 0.9, left: DEER_FOOD, max: DEER_FOOD, id: nextId++ };
   nodes.push(node);
   return node;

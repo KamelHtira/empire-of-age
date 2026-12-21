@@ -636,6 +636,7 @@ function updateGates(dt) {
 // Used when a gate replaces a block of wall
 function removeBuilding(building) {
   buildings.splice(buildings.indexOf(building), 1);
+  groundChanged(building);
   if (building.rope) dropRiders(building);
   scene.remove(building.group, building.foundation);
   clearSite(building);
@@ -645,7 +646,6 @@ function removeBuilding(building) {
   for (const v of stopped) v.job = null;
   for (const v of units) if (v.queue) v.queue = v.queue.filter(b => b !== building);
   startNextJobs(stopped);
-  navGrids = {};
 }
 
 // Pull a building down, whether by hand or by a ram
@@ -907,8 +907,8 @@ function toggleBridge(bridge) {
   if (!bridge.raised && onDeck) return tell(bridge.owner, 'Someone is on the bridge');
   if (!bridge.vertical && bridge.raised && units.some(u => u.water && Math.abs(u.group.position.z - bridge.z) <= BRIDGE_WIDTH / 2 + 1)) return tell(bridge.owner, 'A boat is under the bridge');
   bridge.raised = !bridge.raised;
-  navGrids = {};
-  for (const v of [...units, ...bears]) if (v.path.length) walkTo(v, v.path.at(-1).clone());
+  groundChanged(bridge);
+  for (const v of [...units, ...bears]) if (v.path.length) reroute(v, v.path.at(-1).clone());
   tell(bridge.owner, bridge.raised ? 'Bridge raised' : 'Bridge lowered');
 }
 

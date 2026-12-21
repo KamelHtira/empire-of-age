@@ -27,7 +27,7 @@ function treeBlocked(x, z) {
 
 // A tree can be chopped when its stand-beside spot joins the ground this unit is on
 function treeExposed(tree, v) {
-  const side = sideOf(v), grid = navGrids[`${side}`] ??= buildNavGrid(side), half = MAP_SIZE / 2;
+  const side = sideOf(v), grid = navGridFor(side), half = MAP_SIZE / 2;
   const cell = (x, z) => {
     const i = Math.round(x + half), j = Math.round(z + half);
     return i >= 0 && j >= 0 && i < CELLS && j < CELLS ? j * CELLS + i : -1;
@@ -95,6 +95,7 @@ const walkable = (x, z, side) => clear(x, z, 0, side);
 
 // Does the straight line from a to b cross a building or water?
 function isBlocked(a, b, side = null) {
+  patchGrids();
   const steps = Math.ceil(a.distanceTo(b) / 0.3), grid = navGrids[`${side}`], half = MAP_SIZE / 2;
   for (let i = 1; i < steps; i++) {
     const t = i / steps, x = a.x + (b.x - a.x) * t, z = a.y + (b.y - a.y) * t;
@@ -130,20 +131,23 @@ function readGround() {
   return cells;
 }
 
-// 1 where this side can stand. Says the same as walkable(), a whole map at a time.
-function openCells(side) {
-  const open = new Uint8Array(CELLS * CELLS), half = MAP_SIZE / 2;
-  // every cell strictly closer than `reach` to a building's middle
+// 1 where this side can stand. Says the same as walkable(), a whole map at a time, or just the squares of one box
+// [i0, j0, i1, j1] in a map already drawn.
+function openCells(side, open = new Uint8Array(CELLS * CELLS), [i0, j0, i1, j1] = [0, 0, CELLS - 1, CELLS - 1]) {
+  const half = MAP_SIZE / 2;
+  // every cell of the box strictly closer than `reach` to a building's middle
   const around = (b, rx, rz, paint) => {
-    for (let z = Math.max(-half, Math.ceil(b.z - rz)); z <= Math.min(half, Math.floor(b.z + rz)); z++) {
-      for (let x = Math.max(-half, Math.ceil(b.x - rx)); x <= Math.min(half, Math.floor(b.x + rx)); x++) {
+    for (let z = Math.max(j0 - half, Math.ceil(b.z - rz)); z <= Math.min(j1 - half, Math.floor(b.z + rz)); z++) {
+      for (let x = Math.max(i0 - half, Math.ceil(b.x - rx)); x <= Math.min(i1 - half, Math.floor(b.x + rx)); x++) {
         paint((z + half) * CELLS + x + half, Math.abs(x - b.x), Math.abs(z - b.z));
       }
     }
   };
   footing ??= readGround();
   const trees = treeCells();
-  for (let at = 0; at < open.length; at++) open[at] = footing[at] === 2 && !trees[at] ? 1 : 0;
+  for (let j = j0; j <= j1; j++) {
+    for (let at = j * CELLS + i0; at <= j * CELLS + i1; at++) open[at] = footing[at] === 2 && !trees[at] ? 1 : 0;
+  }
   for (const b of buildings) {                        // finished, lowered bridges carry people over the river
     if (b.type !== 'bridge' || b.progress < 1 || b.raised || b.rope) continue;
     if (b.vertical) around(b, BRIDGE_WIDTH / 2 - UNIT_RADIUS + 0.01, b.span / 2, at => { if (footing[at]) open[at] = 1; });
@@ -161,10 +165,11 @@ function openCells(side) {
     around(b, limit, limit, (at, dx, dz) => { if (dx < limit && dz < limit) open[at] = 0; });
   }
   // nobody walks into the undiscovered
-  for (let at = 0; at < open.length; at++) {
-    if (!open[at]) continue;
-    const x = at % CELLS - half, z = Math.floor(at / CELLS) - half;
-    if (!inHeart(x, z) && !opened(x, z, side)) open[at] = 0;
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const at = j * CELLS + i;
+      if (open[at] && !inHeart(i - half, j - half) && !opened(i - half, j - half, side)) open[at] = 0;
+    }
   }
   return open;
 }
@@ -174,14 +179,140 @@ function buildNavGrid(side) {
   CELLS = MAP_SIZE + 1;
   const navGrid = openCells(side);
   navGrid.areas = areasOf(navGrid);
+  navGrid.sizes = navGrid.areas.sizes;            // squares in each area
   navGrid.routes = [];                           // recent ways, forgotten with the grid
   pathMapMs = performance.now() - t0;
   return navGrid;
 }
 
+// A building, or a new tree, changes only the ground it stands on. Drawing every map again for that froze the game
+// for a moment, so the spot is noted and the maps are patched there the next time one is wanted.
+const stale = [];              // [x, z, reach across, reach down]
+function groundChanged(b) {
+  if (!Object.keys(navGrids).length) return;                // nothing drawn yet
+  let across = b.half + UNIT_RADIUS, down = across;
+  if (b.rope) {
+    const long = b.rope.span / 2 + ROPE_ANCHOR, wide = ROPE_WIDTH / 2;
+    [across, down] = b.rope.axis === 'h' ? [long, wide] : [wide, long];
+  } else if (b.type === 'bridge') {                         // one over the river itself is painted right across the map
+    [across, down] = b.vertical ? [BRIDGE_WIDTH / 2, b.span / 2] : [MAP_SIZE, BRIDGE_WIDTH / 2];
+  }
+  stale.push([b.x, b.z, across + 1, down + 1]);
+}
+
+// Only trees stand in the way: a new one is noted like a building
+function nodeAdded(kind, x, z) {
+  if (kind !== 'wood') return;
+  treeGrid = null;
+  groundChanged({ x, z, half: TREE_BLOCK });
+}
+
+function navGridFor(side) {
+  patchGrids();
+  return navGrids[`${side}`] ??= buildNavGrid(side);
+}
+
+function patchGrids() {
+  if (!stale.length) return;
+  const half = MAP_SIZE / 2, cell = v => THREE.MathUtils.clamp(v + half, 0, CELLS - 1);
+  const boxes = stale.splice(0).map(([x, z, across, down]) =>
+    [cell(Math.ceil(x - across)), cell(Math.ceil(z - down)), cell(Math.floor(x + across)), cell(Math.floor(z + down))]);
+  for (const key of Object.keys(navGrids)) {
+    const grid = navGrids[key], side = key === 'bear' ? 'bear' : key === 'null' ? null : Number(key);
+    const shut = [], freed = [];
+    for (const box of boxes) {
+      const [i0, j0, i1, j1] = box, before = [];
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) before.push(grid[j * CELLS + i]);
+      openCells(side, grid, box);
+      let k = 0;
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++, k++) {
+          const at = j * CELLS + i;
+          if (grid[at] !== before[k]) (grid[at] ? freed : shut).push(at);
+        }
+      }
+    }
+    if (!shut.length && !freed.length) continue;
+    if (shut.length) splitAreas(grid, shut);
+    if (freed.length) joinAreas(grid, freed);
+    if (grid.regions) redoRegions(grid, shut.concat(freed));
+    grid.routes.length = 0;
+  }
+}
+
+// Takes the shut squares out of their areas. Where that cuts one in two, the pieces are found by walking out from all
+// the squares beside the shut ones at once, a step each in turn: walks that meet are one piece, and a walk that runs
+// out of ground is a piece of its own, with a new number. The last one going keeps the old number, so the big side of
+// a map is never walked over.
+function splitAreas(grid, shut) {
+  const { areas, sizes } = grid;
+  const gone = [];
+  for (const at of shut) {
+    if (grid[at] || !areas[at]) continue;                 // never in an area
+    sizes[areas[at]]--;
+    areas[at] = 0;
+    gone.push(at);
+  }
+  const rim = new Map();                                  // area -> the squares of it beside the shut ones
+  for (const at of gone) {
+    for (const next of [at - 1, at + 1, at - CELLS, at + CELLS]) {
+      if (!areas[next]) continue;
+      if (!rim.has(areas[next])) rim.set(areas[next], new Set());
+      rim.get(areas[next]).add(next);
+    }
+  }
+  for (const [area, seeds] of rim) {
+    if (seeds.size < 2) continue;
+    const walks = [...seeds].map(at => ({ todo: [at], all: [at], into: null }));
+    const whose = new Map(walks.map(walk => [walk.all[0], walk]));
+    const found = walk => { while (walk.into) walk = walk.into; return walk; };
+    let going = walks.length;
+    while (going > 1) {
+      for (const walk of walks) {
+        if (going <= 1) break;
+        if (walk.into || walk.done) continue;
+        if (!walk.todo.length) {                          // cut off: these squares are an area of their own now
+          const id = sizes.length;
+          for (const at of walk.all) areas[at] = id;
+          sizes.push(walk.all.length);
+          sizes[area] -= walk.all.length;
+          walk.done = true;
+          going--;
+          continue;
+        }
+        const at = walk.todo.pop();
+        let mine = walk;
+        for (const next of [at - 1, at + 1, at - CELLS, at + CELLS]) {
+          if (areas[next] !== area) continue;
+          const other = whose.get(next);
+          if (!other) {
+            whose.set(next, mine);
+            mine.todo.push(next);
+            mine.all.push(next);
+            continue;
+          }
+          const theirs = found(other);
+          if (theirs === mine) continue;
+          const [big, small] = theirs.all.length > mine.all.length ? [theirs, mine] : [mine, theirs];
+          for (const cell of small.all) big.all.push(cell);
+          for (const cell of small.todo) big.todo.push(cell);
+          small.into = big;
+          mine = big;
+          going--;
+        }
+      }
+    }
+  }
+}
+
 // A felled tree only opens ground, so the maps are patched where it stood instead of drawn afresh
 function treeFelled(tree) {
-  if (!treeGrid || treeGrid.length !== CELLS * CELLS) { navGrids = {}; return; }
+  if (!treeGrid || treeGrid.length !== CELLS * CELLS) {     // to be read afresh anyway: note the spot like any change
+    treeGrid = null;
+    groundChanged({ x: tree.x, z: tree.z, half: TREE_BLOCK });
+    return;
+  }
+  patchGrids();
   const half = MAP_SIZE / 2, near = nodes.filter(n => n.kind === 'wood' && Math.abs(n.x - tree.x) <= 3 && Math.abs(n.z - tree.z) <= 3);
   const freed = [];
   for (let z = Math.ceil(tree.z - TREE_BLOCK); z <= tree.z + TREE_BLOCK; z++) {
@@ -207,10 +338,6 @@ function treeFelled(tree) {
 // Only the smaller areas are walked to be renumbered, so a pocket in a forest costs next to nothing.
 function joinAreas(grid, opened) {
   const { areas } = grid, pending = new Set(opened);
-  if (!grid.sizes) {                                       // counted the first time a map is patched
-    grid.sizes = [];
-    for (const area of areas) if (area) grid.sizes[area] = (grid.sizes[area] ?? 0) + 1;
-  }
   const sizes = grid.sizes, around = at => [at - 1, at + 1, at - CELLS, at + CELLS];
   for (const seed of opened) {
     if (!pending.delete(seed)) continue;
@@ -239,14 +366,15 @@ function joinAreas(grid, opened) {
 // Gives every connected stretch of open ground its own number
 function areasOf(navGrid) {
   const areas = new Int32Array(navGrid.length), todo = new Int32Array(navGrid.length);
+  const sizes = [0];
   let count = 0;
   for (let seed = 0; seed < navGrid.length; seed++) {
     if (!navGrid[seed] || areas[seed]) continue;
     areas[seed] = ++count;
     todo[0] = seed;
-    let size = 1;
+    let size = 1, total = 1;
     const take = next => {
-      if (navGrid[next] && !areas[next]) { areas[next] = count; todo[size++] = next; }
+      if (navGrid[next] && !areas[next]) { areas[next] = count; todo[size++] = next; total++; }
     };
     while (size) {
       const at = todo[--size], x = at % CELLS;
@@ -255,7 +383,9 @@ function areasOf(navGrid) {
       if (at >= CELLS) take(at - CELLS);
       if (at + CELLS < navGrid.length) take(at + CELLS);
     }
+    sizes.push(total);
   }
+  areas.sizes = sizes;
   return areas;
 }
 
@@ -264,9 +394,14 @@ function sharedRoute(navGrid, start, goal, side) {
     if (route.start.distanceTo(start) > 10 || route.goal.distanceTo(goal) > 10) continue;
     if (isBlocked(start, route.path[0], side)) continue;
     const way = route.path.map(p => p.clone());
-    if (route.cut) { pathCut = true; return way; }      // it stops short for everyone
-    if (isBlocked(way.at(-2), goal, side)) continue;
-    way[way.length - 1] = goal;
+    if (!route.cut) {
+      if (isBlocked(way.at(-2), goal, side)) continue;
+      way[way.length - 1] = goal;
+    }
+    // it starts from the farthest corner in sight: the ones before may be behind the walker, and going
+    // back for them, again at every new plan, kept it pacing to and fro at a corner for good
+    while (way.length > 1 && !isBlocked(start, way[1], side)) way.shift();
+    if (route.cut) pathCut = true;                      // it stops short for everyone
     return way;
   }
   return null;
@@ -302,42 +437,78 @@ const REGION = 16;
 let regionFar = 60;        // walks longer than this many squares are planned by region first
 
 function regionsOf(grid) {
-  const of = new Int32Array(grid.length).fill(-1), todo = new Int32Array(REGION * REGION), middle = [], links = [];
+  const regions = { of: new Int32Array(grid.length).fill(-1), middle: [], links: [], spare: [] };
   for (let z0 = 0; z0 < CELLS; z0 += REGION) {
-    for (let x0 = 0; x0 < CELLS; x0 += REGION) {
-      const x1 = Math.min(CELLS, x0 + REGION), z1 = Math.min(CELLS, z0 + REGION);
-      for (let z = z0; z < z1; z++) {
-        for (let x = x0; x < x1; x++) {
-          const seed = z * CELLS + x;
-          if (!grid[seed] || of[seed] >= 0) continue;
-          const id = links.length;
-          links.push(new Set());
-          of[seed] = id;
-          todo[0] = seed;
-          let size = 1, sumX = 0, sumZ = 0, count = 0;
-          const take = next => {
-            if (grid[next] && of[next] < 0) { of[next] = id; todo[size++] = next; }
-          };
-          while (size) {
-            const at = todo[--size], cx = at % CELLS, cz = (at - cx) / CELLS;
-            sumX += cx; sumZ += cz; count++;
-            if (cx > x0) take(at - 1);
-            if (cx < x1 - 1) take(at + 1);
-            if (cz > z0) take(at - CELLS);
-            if (cz < z1 - 1) take(at + CELLS);
-          }
-          middle.push([sumX / count, sumZ / count]);
-        }
-      }
-    }
+    for (let x0 = 0; x0 < CELLS; x0 += REGION) cutBlock(grid, regions, x0, z0);
   }
   // pieces that touch across a block's edge are neighbours
-  const join = (at, next) => {
-    if (of[at] >= 0 && of[next] >= 0) { links[of[at]].add(of[next]); links[of[next]].add(of[at]); }
-  };
-  for (let z = 0; z < CELLS; z++) for (let x = REGION - 1; x < CELLS - 1; x += REGION) join(z * CELLS + x, z * CELLS + x + 1);
-  for (let z = REGION - 1; z < CELLS - 1; z += REGION) for (let x = 0; x < CELLS; x++) join(z * CELLS + x, (z + 1) * CELLS + x);
-  return { of, middle, links };
+  for (let z = 0; z < CELLS; z++) for (let x = REGION - 1; x < CELLS - 1; x += REGION) joinPieces(regions, z * CELLS + x, z * CELLS + x + 1);
+  for (let z = REGION - 1; z < CELLS - 1; z += REGION) for (let x = 0; x < CELLS; x++) joinPieces(regions, z * CELLS + x, (z + 1) * CELLS + x);
+  return regions;
+}
+
+// The pieces of open ground inside one block
+function cutBlock(grid, { of, middle, links, spare }, x0, z0) {
+  const todo = new Int32Array(REGION * REGION), x1 = Math.min(CELLS, x0 + REGION), z1 = Math.min(CELLS, z0 + REGION);
+  for (let z = z0; z < z1; z++) {
+    for (let x = x0; x < x1; x++) {
+      const seed = z * CELLS + x;
+      if (!grid[seed] || of[seed] >= 0) continue;
+      const id = spare.pop() ?? links.length;
+      links[id] = new Set();
+      of[seed] = id;
+      todo[0] = seed;
+      let size = 1, sumX = 0, sumZ = 0, count = 0;
+      const take = next => {
+        if (grid[next] && of[next] < 0) { of[next] = id; todo[size++] = next; }
+      };
+      while (size) {
+        const at = todo[--size], cx = at % CELLS, cz = (at - cx) / CELLS;
+        sumX += cx; sumZ += cz; count++;
+        if (cx > x0) take(at - 1);
+        if (cx < x1 - 1) take(at + 1);
+        if (cz > z0) take(at - CELLS);
+        if (cz < z1 - 1) take(at + CELLS);
+      }
+      middle[id] = [sumX / count, sumZ / count];
+    }
+  }
+}
+
+function joinPieces({ of, links }, at, next) {
+  if (of[at] >= 0 && of[next] >= 0) { links[of[at]].add(of[next]); links[of[next]].add(of[at]); }
+}
+
+// The blocks these squares lie in are cut up again, and joined to their neighbours
+function redoRegions(grid, changed) {
+  const { regions } = grid, { of, links, spare } = regions;
+  const wide = Math.ceil(CELLS / REGION);
+  const blocks = new Set(changed.map(at => Math.floor(Math.floor(at / CELLS) / REGION) * wide + Math.floor(at % CELLS / REGION)));
+  for (const block of blocks) {
+    const x0 = block % wide * REGION, z0 = Math.floor(block / wide) * REGION;
+    const x1 = Math.min(CELLS, x0 + REGION), z1 = Math.min(CELLS, z0 + REGION);
+    const old = new Set();
+    for (let z = z0; z < z1; z++) {
+      for (let x = x0; x < x1; x++) {
+        if (of[z * CELLS + x] >= 0) old.add(of[z * CELLS + x]);
+        of[z * CELLS + x] = -1;
+      }
+    }
+    for (const id of old) {
+      for (const next of links[id]) links[next].delete(id);
+      links[id].clear();
+      spare.push(id);
+    }
+    cutBlock(grid, regions, x0, z0);
+    for (let z = z0; z < z1; z++) {
+      if (x0) joinPieces(regions, z * CELLS + x0, z * CELLS + x0 - 1);
+      if (x1 < CELLS) joinPieces(regions, z * CELLS + x1 - 1, z * CELLS + x1);
+    }
+    for (let x = x0; x < x1; x++) {
+      if (z0) joinPieces(regions, z0 * CELLS + x, (z0 - 1) * CELLS + x);
+      if (z1 < CELLS) joinPieces(regions, (z1 - 1) * CELLS + x, z1 * CELLS + x);
+    }
+  }
 }
 
 // Newly opened squares join a piece beside them in their own block, and make neighbours of whatever they now touch
@@ -446,7 +617,7 @@ function searchCells(navGrid, first, last, within) {
 function findPath(start, goal, side = null) {
   pathCut = false;
   if (!isBlocked(start, goal, side)) return [goal];
-  const navGrid = navGrids[`${side}`] ??= buildNavGrid(side);
+  const navGrid = navGridFor(side);
   const shared = sharedRoute(navGrid, start, goal, side);
   if (shared) return shared;
   const asked = goal.clone();
@@ -603,6 +774,13 @@ function walkTo(v, goal) {
   v.formGroup = null;
 }
 
+// A new way to the same place (something was built, or the unit was stuck): one that is lining up stays in its block
+function reroute(v, goal) {
+  const block = v.formGroup;
+  walkTo(v, goal);
+  v.formGroup = block;
+}
+
 function selectedUnits() {
   return units.filter(v => v.selected);
 }
@@ -612,9 +790,11 @@ function selectedVillagers() {
 }
 
 // An army marches as one block facing the way it goes. Rows by kind, front to back: knights and horsemen, swordsmen,
-// horse archers, musketeers, archers, then guns. It first forms up where it stands, then walks at the pace of its
-// slowest fighter, so everyone arrives together. Villagers, the discoverer and boats just follow behind.
-const FORMATION_WIDTH = 10;
+// horse archers, musketeers, archers, then guns. Standing together, it first lines up where it is, then walks at the
+// pace of its slowest fighter, so everyone arrives together. Nobody walks back to line up, and an army that is
+// already walking, fighting or strung out sets off at once and gets into order on the way. Villagers, the discoverer
+// and boats just follow behind.
+const FORMATION_WIDTH = 10, FORM_REACH = 8;
 const formations = [];
 
 function formationClass(v) {
@@ -652,6 +832,33 @@ function formationSlots(list, side) {
   return { slots, depth };
 }
 
+// A block does not bend round walls and woods. A place with something between it and the middle of the
+// block is given up, and another is taken from the open ground around the middle, nearest first, so that
+// everyone stays on the same side. `spots` maps each unit to its place, and is changed where need be.
+function fitSpots(spots, middle, side) {
+  const anchor = pushOut(middle, CORNER_MARGIN, side);
+  if (!walkable(anchor.x, anchor.y, side)) return;            // deep in the unexplored: nothing to measure against
+  const taken = [], crowded = [];
+  for (const [v, spot] of spots) {
+    if (v.water || !isBlocked(anchor, spot, side)) taken.push(spot);
+    else crowded.push(v);
+  }
+  if (!crowded.length) return;
+  const grid = navGridFor(side), half = MAP_SIZE / 2;
+  const cell = n => THREE.MathUtils.clamp(Math.round(n + half), 1, CELLS - 2);
+  const queue = [cell(anchor.y) * CELLS + cell(anchor.x)], seen = new Set(queue);
+  for (let i = 0; i < queue.length && crowded.length; i++) {
+    const at = queue[i], spot = new THREE.Vector2(at % CELLS - half, Math.floor(at / CELLS) - half);
+    if (grid[at] && !taken.some(other => other.distanceTo(spot) < 0.9)) {
+      spots.set(crowded.shift(), spot);
+      taken.push(spot);
+    }
+    for (const next of [at - 1, at + 1, at - CELLS, at + CELLS]) {
+      if (grid[next] && !seen.has(next)) { seen.add(next); queue.push(next); }
+    }
+  }
+}
+
 function moveUnits(selected, target) {
   if (!selected.length) return;
   const limit = MAP_SIZE / 2 - 1;
@@ -661,18 +868,52 @@ function moveUnits(selected, target) {
   let dx = target.x - cx, dz = target.z - cz;
   const len = Math.hypot(dx, dz);
   [dx, dz] = len > 1 ? [dx / len, dz / len] : [0, 1];
+  // the same place clicked again, on the way or nearly there: the block keeps facing as it did, so nobody changes places
+  const last = selected[0].ordered;
+  if (last && Math.hypot(last.x - target.x, last.z - target.z) < 3 && (len <= 12 || selected.some(v => v.path.length))) [dx, dz] = [last.dx, last.dz];
+  const ordered = { x: target.x, z: target.z, dx, dz };
   const px = -dz, pz = dx;                                          // across the line
   const side = v => (v.group.position.x - cx) * px + (v.group.position.z - cz) * pz;
+  const team = sideOf(selected.find(v => !v.water) ?? selected[0]);
   const fighters = selected.filter(inFormation);
   const { slots, depth } = formationSlots(fighters, side);
-  const formUp = fighters.length > 1 && len > 12;
-  // guns take their horses for a long way, and whenever they form up with an army
-  const horses = len > GUN_SHORT || (formUp && fighters.some(v => !isGun(v)));
+  const marching = fighters.length > 1 && len > 12;
+  // guns take their horses for a long way, and whenever they march with an army
+  const horses = len > GUN_SHORT || (marching && fighters.some(v => !isGun(v)));
   const travel = v => v.speed * (isGun(v) && (horses || v.hitched) ? GUN_HITCHED : 1);
   const pace = fighters.length > 1 ? Math.min(...fighters.map(travel)) : null;
-  const group = formUp ? { units: [], finals: new Map(), age: 0, pace, dx, dz } : null;
   const place = (x, z, slot) => new THREE.Vector2(x + px * slot.lat + dx * slot.fwd, z + pz * slot.lat + dz * slot.fwd).clampScalar(-limit, limit);
+  // where to line up: far enough toward the front that no one has to step back to reach their place
+  const ahead = marching ? Math.max(...fighters.map(v =>
+    (v.group.position.x - cx) * dx + (v.group.position.z - cz) * dz - slots.get(v).fwd)) : 0;
+  const fx = cx + dx * ahead, fz = cz + dz * ahead;
+  const near = v => {
+    const spot = place(fx, fz, slots.get(v));
+    return Math.hypot(spot.x - v.group.position.x, spot.y - v.group.position.z) <= FORM_REACH + depth * 2;     // a bigger block has further to shuffle
+  };
+  // only an army standing together does: not one already walking, lining up or fighting, or strung out
+  const formUp = marching && ahead + depth / 2 < len && fighters.every(v => !v.path.length && !v.formGroup && !v.target && near(v))
+    && !isBlocked(new THREE.Vector2(cx, cz), new THREE.Vector2(fx, fz), team);
+  const group = formUp ? { units: [], finals: new Map(), age: 0, pace, dx, dz } : null;
+  // where everyone will stand: fighters in the block, the rest in a bunch behind it
   let follower = 0;
+  const finals = new Map();
+  for (const v of selected) {
+    let slot = slots.get(v);
+    if (!slot) {
+      const i = follower++, count = selected.length - fighters.length;
+      slot = fighters.length
+        ? { lat: ((i % 6) - 2.5) * 1.2, fwd: -(depth / 2 + 2.5 + Math.floor(i / 6) * 1.2) }
+        : { lat: (i % 6 - (Math.min(count, 6) - 1) / 2) * 1.2, fwd: -Math.floor(i / 6) * 1.2 };       // on their own: right on the spot clicked
+    }
+    finals.set(v, place(target.x, target.z, slot));
+  }
+  fitSpots(finals, new THREE.Vector2(target.x, target.z), team);
+  const forming = new Map(formUp ? fighters.map(v => [v, place(fx, fz, slots.get(v))]) : []);
+  if (formUp) fitSpots(forming, new THREE.Vector2(fx, fz), team);
+  // setting off without lining up: the ones with further to go hurry until they are level with the rest
+  const togo = v => Math.hypot(finals.get(v).x - v.group.position.x, finals.get(v).y - v.group.position.z);
+  const usual = marching && !formUp ? fighters.map(togo).sort((a, b) => a - b)[Math.floor(fighters.length / 2)] : 0;
 
   for (const v of selected) {
     v.board = v.unload = v.farm = null;
@@ -682,25 +923,22 @@ function moveUnits(selected, target) {
     v.gather = null;
     v.target = null;
     v.groupSpeed = null;
-    const slot = slots.get(v);
-    if (!slot) {                                                    // followers wait in a bunch behind the block
-      const i = follower++, count = selected.length - fighters.length;
-      const behind = fighters.length
-        ? { lat: ((i % 6) - 2.5) * 1.2, fwd: -(depth / 2 + 2.5 + Math.floor(i / 6) * 1.2) }
-        : { lat: (i % 6 - (Math.min(count, 6) - 1) / 2) * 1.2, fwd: -Math.floor(i / 6) * 1.2 };       // on their own: right on the spot clicked
+    v.ordered = ordered;
+    const final = finals.get(v);
+    if (!slots.has(v)) {                                            // followers are not timed with the block
       v.formDest = null;
-      walkTo(v, place(target.x, target.z, behind));
+      walkTo(v, final);
       continue;
     }
-    const final = place(target.x, target.z, slot);
     v.formDest = final;
-    v.groupSpeed = !formUp && pace && travel(v) > pace ? pace : null;    // getting into place, everyone hurries
+    const want = pace && (usual ? pace * Math.max(1, togo(v) / usual) : pace);
+    v.groupSpeed = !formUp && want && travel(v) > want ? want : null;     // getting into place, everyone hurries
     if (isGun(v) && horses) setHitched(v, true, Math.atan2(dx, dz) + Math.PI);
     if (!formUp) {
       walkTo(v, final);
       continue;
     }
-    walkTo(v, place(cx, cz, slot));                                 // first step into place where it stands
+    walkTo(v, forming.get(v));                                      // first step into place where it stands
     v.formGroup = group;
     group.units.push(v);
     group.finals.set(v, final);

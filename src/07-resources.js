@@ -295,8 +295,7 @@ function createNode(kind, x, z) {
   group.updateMatrixWorld = stillMatrix;
   scene.add(group);
   const max = { wood: 100, food: 150, gold: 600, metal: 600 }[kind];
-  treeGrid = null;
-  navGrids = {};                                // a new tree changes which ways are open
+  nodeAdded(kind, x, z);                        // a new tree changes which ways are open
   nodes.push({ kind, group, x, z, radius: kind === 'gold' || kind === 'metal' ? 1.8 : 0.7, left: max, max, id: nextId++ });
 }
 
@@ -325,8 +324,7 @@ function createCrate(kind, x, z, amount) {
   group.rotation.y = (hash(Math.round(x * 3), Math.round(z * 3), 81) - 0.5) * 0.5;
   group.position.set(x, heightAt(x, z), z);
   scene.add(group);
-  treeGrid = null;
-  navGrids = {};
+  nodeAdded(kind, x, z);
   const node = { kind, crate: true, group, x, z, radius: 1.2, left: amount, max: amount, id: nextId++ };
   nodes.push(node);
   return node;

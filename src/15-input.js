@@ -568,7 +568,7 @@ const COMMANDS = {
       everyone().filter(u => u.owner === player).forEach(u => strengthen(u, name));
       dressBarriers();
       buildings.forEach(dressBuilding);
-      navGrids = {};
+      buildings.forEach(groundChanged);
       tell(player, 'Upgrade bought');
       updateStatus();
     }
@@ -1171,7 +1171,7 @@ function startLeg(u, point) {
 function updateRoutes() {
   for (const u of units) {
     if (!u.route && !u.patrol) continue;
-    if (u.board || u.unload || u.target || u.march || u.path.length) continue;
+    if (u.board || u.unload || u.target || u.march || u.path.length || u.formGroup) continue;      // nor while lining up with a block
     if (!u.route?.length && u.patrol) u.route = u.patrol.map(q => ({ ...q }));
     if (!u.route?.length) { u.route = null; continue; }
     startLeg(u, u.route.shift());

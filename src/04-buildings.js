@@ -27,8 +27,11 @@ function stake(k, x, y, high, colour) {
   k.put(x + 2, y + 2, high + 2, 28);
 }
 // The wooden wall: a palisade half as thick as the square it holds, reaching to its neighbours
+// Walls that only touch at a corner are joined with a row of stakes across it: bits 16 and 32 say there is a wall to
+// the north-east / south-east, with nothing at either of the squares between. The block to the west draws the whole link.
+const WALL_ROOM = 6;                                  // the model reaches this many cubes past its square, to meet the next block
 function woodWallModel(join) {
-  const k = voxelKit(20, 20, 22);
+  const M = WALL_ROOM, k = voxelKit(20 + 2 * M, 20 + 2 * M, 22);
   const at = new Set(['5 5', '10 5', '5 10', '10 10']);
   if (join & 1) ['15 5', '15 10'].forEach(v => at.add(v));
   if (join & 2) ['0 5', '0 10'].forEach(v => at.add(v));
@@ -36,7 +39,14 @@ function woodWallModel(join) {
   if (join & 8) ['5 15', '10 15'].forEach(v => at.add(v));
   for (const spot of at) {
     const [x, y] = spot.split(' ').map(Number), n = (x * 3 + y * 7) / 5;
-    stake(k, x, y, 15 + n % 3, [27, 12, 13][n % 3]);
+    stake(k, x + M, y + M, 15 + n % 3, [27, 12, 13][n % 3]);
+  }
+  for (const [bit, ys] of [[16, [15, 18, 21]], [32, [0, -3, -6]]]) {
+    if (!(join & bit)) continue;
+    [15, 18, 21].forEach((x, i) => {
+      const y = ys[i], n = Math.abs(x * 3 + y * 7) % 3;
+      stake(k, x + M, y + M, 15 + n, [27, 12, 13][n]);
+    });
   }
   return k.done();
 }
@@ -48,13 +58,22 @@ const merlons = (k, z) => {
   }
 };
 // The stone wall fills its square, flat and square on top
-function stoneWallModel() {
-  const k = voxelKit(20, 20, 24);
-  k.fill(0, 19, 0, 19, 0, 15, k.stone);
-  k.fill(0, 19, 0, 19, 0, 2, (x, y, z) => k.luck(x >> 2, y >> 2, z) < 50 ? 9 : 24);
-  k.fill(0, 19, 0, 19, 11, 12, 1);                                     // team band
-  k.fill(0, 19, 0, 19, 16, 17, (x, y) => k.luck(x >> 2, y >> 2, 31) < 30 ? 8 : 10);
-  merlons(k, 18);
+function stoneWallModel(join = 0) {
+  const M = WALL_ROOM, k = voxelKit(20 + 2 * M, 20 + 2 * M, 24);
+  k.fill(M, M + 19, M, M + 19, 0, 15, k.stone);
+  k.fill(M, M + 19, M, M + 19, 0, 2, (x, y, z) => k.luck(x >> 2, y >> 2, z) < 50 ? 9 : 24);
+  k.fill(M, M + 19, M, M + 19, 11, 12, 1);                                     // team band
+  k.fill(M, M + 19, M, M + 19, 16, 17, (x, y) => k.luck(x >> 2, y >> 2, 31) < 30 ? 8 : 10);
+  for (const x of [0, 15]) for (const y of [0, 15]) {                          // the battlements
+    k.fill(M + x, M + x + 4, M + y, M + y + 4, 18, 22, k.stone);
+    k.fill(M + x, M + x + 4, M + y, M + y + 4, 23, 23, 10);
+  }
+  // a stone post across the corner where this wall meets another one diagonally
+  for (const [bit, y0] of [[16, 17], [32, -3]]) {
+    if (!(join & bit)) continue;
+    k.fill(M + 17, M + 22, M + y0, M + y0 + 5, 0, 15, k.stone);
+    k.fill(M + 17, M + 22, M + y0, M + y0 + 5, 16, 17, (x, y) => k.luck(x >> 2, y >> 2, 31) < 30 ? 8 : 10);
+  }
   return k.done();
 }
 // One block of a gateway: a post at whichever side is an outer end, and a beam over the way through
@@ -116,9 +135,12 @@ function dress(b) {
     b.door.position.set((from + to - 20) / 20, high / 2, 0);
     group.add(b.door);
   } else {
-    const join = b.join ?? [[2, 0, 1], [-2, 0, 2], [0, 2, 4], [0, -2, 8]]
-      .reduce((mask, [dx, dz, bit]) => barrierAt(b.x + dx, b.z + dz) ? mask | bit : mask, 0);
-    const shape = stone ? wallShape('stone', stoneWallModel) : wallShape(`wood ${join}`, () => woodWallModel(join));
+    const near = (dx, dz) => Boolean(barrierAt(b.x + dx, b.z + dz));
+    let join = b.join ?? [[2, 0, 1], [-2, 0, 2], [0, 2, 4], [0, -2, 8]].reduce((mask, [dx, dz, bit]) => near(dx, dz) ? mask | bit : mask, 0);
+    if (b.join === undefined) {                       // a wall only touching at a corner: a link across it, drawn by the western block
+      for (const [dx, dz, bit] of [[2, -2, 16], [2, 2, 32]]) if (near(dx, dz) && !near(dx, 0) && !near(0, dz)) join |= bit;
+    }
+    const shape = stone ? wallShape(`stone ${join >> 4}`, () => stoneWallModel(join)) : wallShape(`wood ${join}`, () => woodWallModel(join));
     group.add(...voxelHouse(shape, b.owner).group.children);
   }
   group.traverse(piece => { piece.userData.building = b; });
@@ -164,7 +186,6 @@ function makeGate(player, ids) {
     cell.group.scale.y = 1;
   }
   dressBarriers();
-  navGrids = {};
   updateStatus();
 }
 
@@ -1538,7 +1559,7 @@ function placeBuilding(type, x, z, gate, owner = me, look) {
   }
   if (type === 'townCenter') building.tall = hallHeight(group);
   buildings.push(building);
-  navGrids = {};
+  groundChanged(building);
   if (isBarrier(type) && !batching) dressBarriers();
   dressBuilding(building);
   startConstruction(building);
@@ -1549,7 +1570,7 @@ function placeBuilding(type, x, z, gate, owner = me, look) {
 // Walking units need a new route around what has just gone up
 function afterBuilding() {
   for (const v of [...units, ...bears]) {
-    if (v.path.length) walkTo(v, v.path.at(-1).clone());
+    if (v.path.length) reroute(v, v.path.at(-1).clone());
   }
   updateStatus();
 }
@@ -1565,7 +1586,6 @@ function placeTogether(place) {
     batching = false;
   }
   if (buildings.length === before) return;
-  navGrids = {};
   dressBarriers();
   afterBuilding();
 }

@@ -159,6 +159,7 @@ function createSite(kind, x, z) {
   const site = { kind, x, z, owner: null, progress: 0, done: false, built: false, reward: 0, purse: 0, id: nextId++ };
   if (kind === 'giant') {                                         // sat asleep, with z's rising off him
     site.model = makeGiantModel(group);
+    paintScuff(campOf(site), heartBox(), groundCanvas, groundTexture);        // the earth he has flattened; it stays when he goes
     site.model.sash.visible = false;                              // he has taken nobody's colour yet
     site.zs = [0, 1, 2].map(() => {
       const z = new THREE.Group();
@@ -797,8 +798,11 @@ const shore = (x, z) => Math.abs(x - riverX(z)) - RIVER_HALF;
 
 const scuffs = [];          // the footprint of everything this screen has seen built
 const TRODDEN = [[190, 160, 108], [202, 172, 119], [176, 147, 98]];
+// The bare earth a giant has lain on: darker where it is pressed down, with an olive rim where the grass takes over
+const CAMP_CORE = [[122, 94, 62], [112, 86, 56], [132, 102, 68]], CAMP_RIM = [[128, 108, 64], [116, 100, 58], [122, 104, 60]];
+const campOf = site => ({ x: site.x, z: site.z + 0.6, half: 3.9, camp: true });
 function paintScuff(s, box, canvas, texture) {
-  const reach = s.half + 1.3;
+  const reach = s.camp ? s.half * 1.4 + 1.2 : s.half + 1.3;
   const i0 = Math.max(0, Math.floor((s.x - reach - box.x0) / PIXEL)), i1 = Math.min(canvas.width, Math.ceil((s.x + reach - box.x0) / PIXEL));
   const j0 = Math.max(0, Math.floor((s.z - reach - box.z0) / PIXEL)), j1 = Math.min(canvas.height, Math.ceil((s.z + reach - box.z0) / PIXEL));
   if (i0 >= i1 || j0 >= j1) return;
@@ -807,9 +811,14 @@ function paintScuff(s, box, canvas, texture) {
     for (let i = i0; i < i1; i++) {
       const x = box.x0 + (i + 0.5) * PIXEL, z = box.z0 + (j + 0.5) * PIXEL;
       const gx = Math.floor(x / PIXEL), gz = Math.floor(z / PIXEL);
-      const out = Math.max(Math.abs(x - s.x), Math.abs(z - s.z)) - s.half;
+      let out = Math.max(Math.abs(x - s.x), Math.abs(z - s.z)) - s.half;
+      if (s.camp) {                                                   // a wobbly oval, a little wider than deep
+        const dx = (x - s.x) / 1.1, dz = z - s.z, turn = Math.atan2(dz, dx);
+        out = Math.hypot(dx, dz) - s.half * (0.82 + 0.1 * Math.sin(turn * 3 + 1) + 0.07 * Math.sin(turn * 5 + 2));
+      }
       if (out > 0.25 + hash(gx, gz, 33) * 0.9 || landAt(x, z) === LAKE) continue;
-      const tone = TRODDEN[Math.floor(hash(gx, gz, 34) * TRODDEN.length)];
+      const tones = s.camp ? (out < -0.9 ? CAMP_CORE : CAMP_RIM) : TRODDEN;
+      const tone = tones[Math.floor(hash(gx, gz, 34) * tones.length)];
       image.data.set([...tone, 255], ((j - j0) * (i1 - i0) + i - i0) * 4);
     }
   }
@@ -874,6 +883,7 @@ function paintGround(box = heartBox(), canvas = groundCanvas, texture = groundTe
   paint.putImageData(image, 0, 0);
   texture.needsUpdate = true;
   for (const s of scuffs) paintScuff(s, box, canvas, texture);
+  for (const site of sites) if (site.kind === 'giant') paintScuff(campOf(site), box, canvas, texture);
 }
 
 // Tufts, flowers, pebbles and shrubs. Only for looks: people walk over them.

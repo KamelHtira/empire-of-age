@@ -78,7 +78,7 @@ function dropOff(v) {
 // Is this spot on the same stretch of open ground as the unit, so it can really get there?
 function joinsGround(v, x, z) {
   if (v.water) return true;
-  const side = sideOf(v), grid = navGrids[`${side}`] ??= buildNavGrid(side), half = MAP_SIZE / 2;
+  const side = sideOf(v), grid = navGridFor(side), half = MAP_SIZE / 2;
   const cell = (px, pz) => {
     const i = Math.round(px + half), j = Math.round(pz + half);
     return i >= 0 && j >= 0 && i < CELLS && j < CELLS ? j * CELLS + i : -1;
@@ -360,13 +360,24 @@ function updateCorpses(dt) {
     else if (corpse.v.mount || corpse.v.paws) group.rotation.z = down * Math.PI / 2;
     const gone = Math.max(0, corpse.age - FALL_TIME - LIE_TIME) / SINK_TIME;
     group.position.y = corpse.y + (corpse.v.water ? -corpse.age * 0.6 : down * 0.2 - gone * 0.5);
-    if (gone > 0) group.traverse(piece => {
-      if (piece.isMesh) Object.assign(piece.material, { transparent: true, opacity: Math.max(0, 1 - gone) });
-    });
+    if (gone > 0) {
+      // A body fades in its own copy of the colouring: what it is made of is shared with everyone alive, and fading
+      // that made whole armies vanish
+      if (!corpse.paint) {
+        corpse.paint = [];
+        group.traverseVisible(piece => {
+          if (!piece.isMesh) return;
+          if (piece !== corpse.shape) piece.material = piece.material.clone();
+          piece.material.transparent = true;
+          corpse.paint.push(piece.material);
+        });
+      }
+      for (const material of corpse.paint) material.opacity = Math.max(0, 1 - gone);
+    }
     if (gone >= 1) {
       scene.remove(group);
       corpse.shape?.geometry.dispose();
-      corpse.shape?.material.dispose();
+      for (const material of corpse.paint ?? []) material.dispose();
       corpses.splice(i, 1);
     }
   }

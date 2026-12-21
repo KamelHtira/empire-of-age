@@ -198,7 +198,7 @@ function updateAggro(dt) {
       }
     }
     if (foe) Object.assign(v, { target: foe, auto: true, repath: 0, marchTries: 0 });
-    else if (v.march && !v.path.length) {                  // carry on to where they were sent
+    else if (v.march && !v.path.length && !v.formGroup) {  // carry on to where they were sent, but not ahead of a block lining up
       if (Math.hypot(v.march.x - x, v.march.y - z) > 2 && (v.marchTries = (v.marchTries ?? 0) + 1) <= 5) walkTo(v, v.march.clone());
       else v.march = null;
     }
@@ -247,7 +247,7 @@ function meleeSpot(v, target) {
   const from = v.group.position, at = target.group.position;
   const spots = [];
   if (target.half) {
-    const d = target.half + v.radius + 0.15;
+    const d = target.half + Math.max(v.radius, UNIT_RADIUS) + 0.15;     // nobody can stand closer to a building than that
     const along = Math.max(1, Math.floor(2 * d / (v.radius * 2 + 0.1)));
     for (let i = 0; i <= along; i++) {
       const o = -d + 2 * d * i / along;
@@ -555,7 +555,7 @@ function updateVillagers(dt) {
     if (dist < v.best - 0.05) { v.best = dist; v.stuck = 0; }
     else if ((v.stuck += dt) > (v.siege || v.splash || v.giant || v.type === 'culverin' ? 3 : 1.5)) {
       // pressed against something (a tree, a crowd): find another way before giving up
-      if (v.dest && (v.replans ?? 0) < 2) { const tries = (v.replans ?? 0) + 1, goal = v.dest.clone(); walkTo(v, goal); v.replans = tries; }
+      if (v.dest && (v.replans ?? 0) < 2) { const tries = (v.replans ?? 0) + 1, goal = v.dest.clone(); reroute(v, goal); v.replans = tries; }
       else v.path = [];
     }
   }
@@ -605,7 +605,7 @@ function updateBuildings(dt) {
     }
 
     if (b.progress === 1) {
-      navGrids = {};          // a bridge opens a new way across
+      groundChanged(b);       // a bridge opens a new way across
       const finished = units.filter(v => v.job === b);
       for (const v of finished) v.job = null;
       startNextJobs(finished);

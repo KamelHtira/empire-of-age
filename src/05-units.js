@@ -333,7 +333,8 @@ function createWarBoat(x, z) {
 // ---------- The war giant ----------
 // Built of small cubes like everyone else, but cut away at the corners so that he is all steps and lumps.
 // Everything that moves together is one mesh, so he costs about a dozen draw calls.
-const GIANT_PIP = 0.155;
+const GIANT_PIP = 0.1;                       // finer cubes, cut round at the corners, and shaded softly where cubes meet
+const GIANT_SHADE = [0.6, 0.78, 0.9, 1];
 const giantShapes = new Map();               // each moving piece, worked out once
 function giantShape(key, blocks) {
   if (giantShapes.has(key)) return giantShapes.get(key);
@@ -348,9 +349,9 @@ function giantShape(key, blocks) {
     for (let i = 0; i < count[0]; i++) for (let j = 0; j < count[1]; j++) for (let k = 0; k < count[2]; k++) {
       const at = [i, j, k];
       let out = 0;                             // how far out towards the block's edges
-      at.forEach((n, axis) => { if (count[axis] > 2) out += Math.abs((n + 0.5) / count[axis] * 2 - 1) ** 4; });
-      if (out > 1.45 + 0.5 * hash(i * 3 + seed, j * 5 + k, 17)) continue;
-      cells.set(`${i} ${j} ${k}`, { at, tone: 0.8 + 0.36 * hash(i * 7 + k * 13 + seed, j * 11 + k, 71) });
+      at.forEach((n, axis) => { if (count[axis] > 2) out += Math.abs((n + 0.5) / count[axis] * 2 - 1) ** 2.5; });
+      if (out > 1.3 + 0.12 * hash(i * 3 + seed, j * 5 + k, 17)) continue;
+      cells.set(`${i} ${j} ${k}`, { at, tone: 0.9 + 0.2 * hash(i * 7 + k * 13 + seed, j * 11 + k, 71) });
     }
     for (const { at, tone } of cells.values()) {
       for (let axis = 0; axis < 3; axis++) {
@@ -359,6 +360,11 @@ function giantShape(key, blocks) {
           const beyond = [...at];
           beyond[axis] += side;
           if (cells.has(beyond.join(' '))) continue;
+          const ao = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([a, b]) => {           // darker in the corners where cubes meet
+            const near = (du, dv) => { const p = [...beyond]; p[u] += du; p[v] += dv; return cells.has(p.join(' ')) ? 1 : 0; };
+            const du = a ? 1 : -1, dv = b ? 1 : -1, s1 = near(du, 0), s2 = near(0, dv), c = near(du, dv);
+            return s1 && s2 ? 0 : 3 - (s1 + s2 + c);
+          });
           const corners = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([a, b]) => {
             const corner = [...at];
             corner[axis] += side > 0 ? 1 : 0;
@@ -367,10 +373,13 @@ function giantShape(key, blocks) {
             return point.fromArray(corner.map((n, i) => (n - count[i] / 2) * cell[i])).applyMatrix4(turn).toArray();
           });
           const facing = new THREE.Vector3().setComponent(axis, side).transformDirection(turn);
-          for (const k of side > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) {
+          const flip = ao[0] + ao[2] < ao[1] + ao[3];
+          const order = side > 0 ? (flip ? [1, 2, 3, 1, 3, 0] : [0, 1, 2, 0, 2, 3]) : (flip ? [1, 3, 2, 1, 0, 3] : [0, 2, 1, 0, 3, 2]);
+          for (const k of order) {
             position.push(...corners[k]);
             normal.push(facing.x, facing.y, facing.z);
-            colors.push(base.r * tone, base.g * tone, base.b * tone);
+            const shade = tone * GIANT_SHADE[ao[k]];
+            colors.push(base.r * shade, base.g * shade, base.b * shade);
           }
         }
       }
@@ -543,10 +552,15 @@ function placeGiant() {
 
 // As many giants as there are players
 function trimGiants(taken) {
+  let cleared = false;
   for (let i = sites.length - 1; i >= 0; i--) {
     const site = sites[i];
-    if (site.kind === 'giant' && site.town && !taken.includes(site.town)) scene.remove(...sites.splice(i, 1).flatMap(s => [s.group, s.bar]));
+    if (site.kind === 'giant' && site.town && !taken.includes(site.town)) {
+      scene.remove(...sites.splice(i, 1).flatMap(s => [s.group, s.bar]));
+      cleared = true;
+    }
   }
+  if (cleared) paintGround();                    // and the earth he lay on goes with him
 }
 
 // ---------- Fishing ----------
